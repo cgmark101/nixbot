@@ -394,7 +394,7 @@ impl Round {
     pub fn for_keeper(&self, c: &Ctx) -> Vec<crate::exchange::Handover> {
         let from_pet = self.st.as_ref().map(|st| &st.from_pet);
         carried(c)
-            .filter(|(slot, s)| !self.gear.wants(s.ref_id) && self.tradeable(c, s.ref_id) && stored(self.st.as_ref(), c, *slot, from_pet.and_then(|p| p.get(slot)), s))
+            .filter(|(slot, s)| !self.gear.wants(s.ref_id) && self.tradeable_slot(c, s) && stored(self.st.as_ref(), c, *slot, from_pet.and_then(|p| p.get(slot)), s))
             .map(|(slot, s)| crate::exchange::Handover { slot, ref_id: s.ref_id, qty: s.qty.max(1), name: name_of(c, s.ref_id) })
             .collect()
     }
@@ -411,6 +411,12 @@ impl Round {
     /// takes it from then on (`untradeable`), so a bound item does not pile up in the bag.
     fn tradeable(&self, c: &Ctx, ref_id: u32) -> bool {
         !self.untradeable.contains(&ref_id) && c.refs.item(ref_id).is_some_and(|i| i.fields.can_trade.is_none_or(|v| v >= 1))
+    }
+
+    /// `tradeable` for this very item: a bound one never goes across an exchange (action/exchange.go),
+    /// and its refusal must not mark the other copies of its reference (`untradeable`) as refused.
+    fn tradeable_slot(&self, c: &Ctx, s: &Slot) -> bool {
+        !s.bound() && self.tradeable(c, s.ref_id)
     }
 
     /// Set once the visit is over; `tick` then sends nothing more.
@@ -1024,7 +1030,8 @@ impl Round {
         }
         let (slot, s) = carried(c).find(|(_, s)| PieceId::from(*s) == *piece)?;
         let thing = Thing::Sell(slot, piece.ref_id);
-        if st.given_up.contains(&thing) || buff_skip(Some(st), c, slot, s) {
+        // A bound item is never sold (the merchant only takes it for nothing, to discard).
+        if st.given_up.contains(&thing) || s.bound() || buff_skip(Some(st), c, slot, s) {
             return None;
         }
         let Some(npc) = gid else { return Some(Job::Visit) };
@@ -1068,7 +1075,8 @@ impl Round {
         let bag_selling = c.s.sell_bag || c.s.leveling;
         for (slot, s) in carried(c) {
             let thing = Thing::Sell(slot, s.ref_id);
-            if st.given_up.contains(&thing) || self.gear.wants(s.ref_id) {
+            // A bound item is never sold (the merchant only takes it for nothing, to discard).
+            if st.given_up.contains(&thing) || self.gear.wants(s.ref_id) || s.bound() {
                 continue;
             }
             let Some(item) = c.refs.item(s.ref_id) else { continue };
@@ -1101,7 +1109,7 @@ impl Round {
         let dst = town::free_bag_slot(c.w)?;
         for (src, s) in &p.bag {
             let thing = Thing::PetMove(*src, s.ref_id);
-            if st.given_up.contains(&thing) || trade.is_some_and(|t| t != self.tradeable(c, s.ref_id)) {
+            if st.given_up.contains(&thing) || trade.is_some_and(|t| t != self.tradeable_slot(c, s)) {
                 continue;
             }
             let Some(item) = c.refs.item(s.ref_id) else { continue };
@@ -1160,7 +1168,7 @@ impl Round {
                 continue;
             }
             // Kept back for the gold storage character.
-            if self.to_keeper && self.tradeable(c, s.ref_id) {
+            if self.to_keeper && self.tradeable_slot(c, s) {
                 continue;
             }
             let Some(item) = c.refs.item(s.ref_id) else { continue };

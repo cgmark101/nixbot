@@ -111,9 +111,24 @@ pub struct Me {
     pub model_ref: u32,
 }
 
+/// The reference's low 28 bits are the item; the top 4 are the game's marks on a bound item's body
+/// (opensro item/wire/binding.go, protocols 30 and 31). Reference tables and every other message
+/// carry the plain number.
+pub const REF_MASK: u32 = 0x0FFF_FFFF;
+/// A character-bound item: no shop sale, no exchange.
+pub const MARK_BOUND: u32 = 1 << 31;
+/// A gold-bought supply pack shared through the warehouse (with `MARK_BOUND`).
+pub const MARK_ACCOUNT: u32 = 1 << 30;
+/// In the warehouse: locked to another character of the account.
+pub const MARK_FOREIGN: u32 = 1 << 29;
+/// A reward for one gold sale on the market (protocol 31).
+pub const MARK_RESALE: u32 = 1 << 28;
+
 #[derive(Debug, Clone, Default)]
 pub struct Slot {
     pub ref_id: u32,
+    /// The marks of the body's reference (`MARK_*`); 0 on an ordinary item.
+    pub marks: u32,
     pub qty: u32,
     /// Equipment: durability and variance (repair maximum), plus.
     pub durability: Option<u32>,
@@ -124,6 +139,18 @@ pub struct Slot {
     /// A pet summoner (cos_persistence.go): its state (1 never summoned, 2 out, 3 dormant, 4 dead)
     /// and, for a pickup pet, the rental seconds left.
     pub cos: Option<(u8, i32)>,
+}
+
+impl Slot {
+    /// Character-bound: the shop and an exchange refuse it.
+    pub fn bound(&self) -> bool {
+        self.marks & MARK_BOUND != 0
+    }
+
+    /// The server stacks bound and unbound copies of one item apart (hiddenMarksMatch).
+    fn same_stack(&self, other: &Slot) -> bool {
+        self.ref_id == other.ref_id && self.marks == other.marks
+    }
 }
 
 /// A merchant's catalogue (control frame 11).
@@ -1320,16 +1347,16 @@ impl World {
     fn move_slot(&mut self, src: u8, dst: u8, qty: u32) {
         let Some(mut a) = self.bag.remove(&src) else { return };
         match self.bag.remove(&dst) {
-            Some(mut b) if b.ref_id == a.ref_id && qty > 0 && qty < a.qty => {
+            Some(mut b) if b.same_stack(&a) && qty > 0 && qty < a.qty => {
                 // Split onto a same stack.
                 b.qty += qty;
                 a.qty -= qty;
                 self.bag.insert(src, a);
                 self.bag.insert(dst, b);
             }
-            Some(b) if b.ref_id == a.ref_id && qty >= a.qty => {
+            Some(b) if b.same_stack(&a) && qty >= a.qty => {
                 let total = a.qty + b.qty;
-                self.bag.insert(dst, Slot { ref_id: a.ref_id, qty: total, ..Default::default() });
+                self.bag.insert(dst, Slot { ref_id: a.ref_id, marks: a.marks, qty: total, ..Default::default() });
             }
             Some(b) => {
                 self.bag.insert(src, b);
@@ -1337,7 +1364,7 @@ impl World {
             }
             None if qty > 0 && qty < a.qty => {
                 a.qty -= qty;
-                let split = Slot { ref_id: a.ref_id, qty, ..Default::default() };
+                let split = Slot { ref_id: a.ref_id, marks: a.marks, qty, ..Default::default() };
                 self.bag.insert(src, a);
                 self.bag.insert(dst, split);
             }
@@ -1401,7 +1428,8 @@ pub fn lerp(a: &Pos, b: &Pos, t: f32) -> Pos {
 
 /// One CSOItem body: `[u32 ref]...`; None for an empty slot.
 pub fn item_body(r: &mut Rd, refs: &RefView) -> Result<Option<Slot>> {
-    let ref_id = r.u32()?;
+    let raw = r.u32()?;
+    let (ref_id, marks) = (raw & REF_MASK, raw & !REF_MASK);
     if ref_id == 0 {
         return Ok(None);
     }
@@ -1470,7 +1498,7 @@ pub fn item_body(r: &mut Rd, refs: &RefView) -> Result<Option<Slot>> {
         }
         _ => {}
     }
-    Ok(Some(Slot { ref_id, qty, durability: equip.0, variance: equip.1, plus: equip.2, magic, cos }))
+    Ok(Some(Slot { ref_id, marks, qty, durability: equip.0, variance: equip.1, plus: equip.2, magic, cos }))
 }
 
 /// The effects a spawn row lists: (skill, token) for those that carry a token (the token is what a
