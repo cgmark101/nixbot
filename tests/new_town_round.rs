@@ -589,6 +589,21 @@ fn an_old_catalogue_does_not_open_the_shop() {
     assert_eq!(sim.count(&cmd::shop_sell(20, 1, SMITH)), 1, "{:?}", sim.log);
 }
 
+/// Protocol 30: a bound sword (the reference's top bit set) is not offered to the merchant, which
+/// would only discard it; the plain one beside it sells.
+#[test]
+fn a_bound_item_is_never_sold() {
+    let mut s = settings();
+    s.sell_bag = true;
+    let mut w = world();
+    w.bag.insert(20, Slot { ref_id: PLAIN_SWORD, marks: nix_native::world::MARK_BOUND, qty: 1, ..Default::default() });
+    w.bag.insert(21, Slot { ref_id: PLAIN_SWORD, qty: 1, ..Default::default() });
+    let mut sim = Sim::new(w, s);
+    sim.run(60);
+    assert_eq!(sim.count(&cmd::shop_sell(20, 1, SMITH)), 0, "{:?}", sim.sent);
+    assert_eq!(sim.count(&cmd::shop_sell(21, 1, SMITH)), 1, "{:?}", sim.log);
+}
+
 /// 5. The merchant grants 0x801: it is opened with mask 0x800.
 #[test]
 fn a_special_trade_opens_with_its_mask() {

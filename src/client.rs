@@ -32,7 +32,11 @@ use crate::{
 /// 27 a longer 0xB45A grant for the Battle Arena manager alone.
 /// 28 no wire change: asset schema 6, archive images as .texture (item icons included).
 /// 29 attendance contract 1: item lists per tier on 0x3FD2 (the attendance snapshot, unread here).
-pub const RELEASE_PROTOCOL: u32 = 29;
+/// 30 the top bits of an item body's reference mark a bound item (world::MARK_*, masked in `item_body`);
+/// the shop takes a bound item only to discard it (never sent) and the warehouse locks it to its owner.
+/// 31 one more mark on that reference: a reward for one gold sale on the market.
+/// 32 a trailing meter on the duel state 0x3FE1 (unread here).
+pub const RELEASE_PROTOCOL: u32 = 32;
 /// The oldest one a server may still ask for.
 pub const RELEASE_PROTOCOL_MIN: u32 = 25;
 /// How far past RELEASE_PROTOCOL a server may ask: such a protocol is declared without being
