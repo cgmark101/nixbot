@@ -140,7 +140,7 @@ fn rule(parts: &[&str]) -> Option<Kind> {
         ["potion", "restock", "town", "noXp" | "every", "minutes"] => Whole(1, 1440),
         ["potion", "restock", "town", "keep" | "storeLevels"] => Text(200),
         ["party", "joinMain" | "autoRecruit" | "autoAcceptMatching" | "acceptRes" | "autoRes" | "expShare" | "itemShare" | "levelGroups"] => Switch,
-        ["party", "min" | "max"] => Whole(1, 90),
+        ["party", "min" | "max"] => Whole(1, crate::party_logic::PARTY_LEVEL_MAX as i64),
         ["party", "purpose"] => Whole(0, 3),
         ["party", "resRadius"] => Whole(10, 1000),
         ["party", "mainName"] => Name,

@@ -500,7 +500,7 @@ fn listing_waits_for_level_five_and_its_answer() {
         PartySettings { title: "x".repeat(51), ..leader_set() },
         PartySettings { min: 50, max: 40, ..leader_set() },
         PartySettings { min: 0, ..leader_set() },
-        PartySettings { max: 91, ..leader_set() },
+        PartySettings { max: 101, ..leader_set() },
     ] {
         let w = world();
         let mut p = Party::default();
@@ -509,6 +509,9 @@ fn listing_waits_for_level_five_and_its_answer() {
     }
     let w = world();
     assert_eq!(op(&Party::default().tick(&w, &r, &PartySettings { title: "x".repeat(50), ..leader_set() }, t0)), Some(0x76FF));
+    // The game server accepts levels up to 100.
+    let w = world();
+    assert_eq!(op(&Party::default().tick(&w, &r, &PartySettings { max: 100, ..leader_set() }, t0)), Some(0x76FF));
 }
 
 fn suited(job: u32) -> (World, RefView) {

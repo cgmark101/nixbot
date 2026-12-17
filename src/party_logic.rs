@@ -13,6 +13,9 @@ use crate::{
 /// A party wrong without a break for this long is left (writer's choice in 8-15 s: member list and
 /// leader come in several packets and change during a reconnect; a leader back within a few seconds
 /// keeps the members).
+/// Highest level a party listing may ask for. The game server accepts up to 100 (it refused anything above 90 before).
+pub const PARTY_LEVEL_MAX: u8 = 100;
+
 pub const WRONG_FOR: Duration = Duration::from_secs(10);
 /// Requests to leave are this far apart (own).
 pub const LEAVE_GAP: Duration = Duration::from_secs(10);
@@ -413,7 +416,7 @@ impl Membership {
         }
         if let Some(id) = w.matching.own {
             let want = (set.purpose, set.min, set.max, set.title.clone());
-            let valid = set.min >= 1 && set.max <= 90 && set.min <= set.max && (1..=50).contains(&set.title.encode_utf16().count());
+            let valid = set.min >= 1 && set.max <= PARTY_LEVEL_MAX && set.min <= set.max && (1..=50).contains(&set.title.encode_utf16().count());
             let waited = self.registered_at.is_none_or(|t| now.saturating_duration_since(t) >= REGISTER_GAP);
             if valid && waited && self.listed.as_ref().is_some_and(|l| *l != want) {
                 self.registered_at = Some(now);
@@ -441,7 +444,7 @@ impl Membership {
             Some("the title is empty".to_string())
         } else if title_units > 50 {
             Some("the title is over 50 characters".to_string())
-        } else if set.min < 1 || set.max > 90 || set.min > set.max {
+        } else if set.min < 1 || set.max > PARTY_LEVEL_MAX || set.min > set.max {
             Some(format!("levels {}-{} are not valid", set.min, set.max))
         } else if options > 7 {
             Some(format!("options {options} are not valid"))
