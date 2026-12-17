@@ -468,6 +468,12 @@ fn a_listing_follows_the_groups_levels() {
     for n in (40_500..120_000).step_by(500) {
         assert_eq!(p.tick(&w, &r, &moved, ms(t0, n)), None, "sent once ({n})");
     }
+    // The game server takes levels up to 100: a live listing may be changed to 100, not to 101.
+    let too_high = PartySettings { max: 101, ..moved.clone() };
+    assert_eq!(p.tick(&w, &r, &too_high, ms(t0, 130_000)), None, "101 is not sent");
+    let top = PartySettings { max: 100, ..moved.clone() };
+    let f = p.tick(&w, &r, &top, ms(t0, 131_000)).expect("100 is sent");
+    assert_eq!((f.0, f.1[10], f.1[11]), (0x73DC, 25, 100));
 }
 
 #[test]

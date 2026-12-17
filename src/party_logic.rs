@@ -10,12 +10,12 @@ use crate::{
     world::{Kind, World},
 };
 
-/// A party wrong without a break for this long is left (writer's choice in 8-15 s: member list and
-/// leader come in several packets and change during a reconnect; a leader back within a few seconds
-/// keeps the members).
 /// Highest level a party listing may ask for. The game server accepts up to 100 (it refused anything above 90 before).
 pub const PARTY_LEVEL_MAX: u8 = 100;
 
+/// A party wrong without a break for this long is left (writer's choice in 8-15 s: member list and
+/// leader come in several packets and change during a reconnect; a leader back within a few seconds
+/// keeps the members).
 pub const WRONG_FOR: Duration = Duration::from_secs(10);
 /// Requests to leave are this far apart (own).
 pub const LEAVE_GAP: Duration = Duration::from_secs(10);
