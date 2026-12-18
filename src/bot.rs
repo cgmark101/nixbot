@@ -193,6 +193,8 @@ pub struct Bot {
     pub(crate) pet_tries: u32,
     pub(crate) pet_next: Option<Instant>,
     pub(crate) pet_note: String,
+    /// The attack pet's orders (pet_attack.rs).
+    pub(crate) pet_attack: crate::pet_attack::PetAttack,
     /// The walk under way leads into town for a round (begin_round).
     pub(crate) round_after_walk: bool,
     /// The walk under way is to the town square after a spot walk failed (tried once a failure).
@@ -462,6 +464,7 @@ impl Bot {
             pet_tries: 0,
             pet_next: None,
             pet_note: String::new(),
+            pet_attack: Default::default(),
             round_after_walk: false,
             square_walk: false,
             steps: Default::default(),
@@ -624,7 +627,10 @@ impl Bot {
             }
         }
         self.refresh_buff_weapons(w, refs);
-        let out = self.decide(w, refs, nav, now);
+        let mut out = self.decide(w, refs, nav, now);
+        if let Some(f) = self.pet_attack_tick(w, refs, now) {
+            out.push(f);
+        }
         for (op, p) in &out {
             let what = match op {
                 0x0009 => "move",
@@ -633,6 +639,7 @@ impl Bot {
                 0x72CD if p.get(1) == Some(&4) => "skill",
                 0x72CD if p.get(1) == Some(&2) => "pickup",
                 0x75BD => "use item",
+                0x769E => "pet command",
                 0x706D => "item move",
                 0x32DC => "revive",
                 0x7588 => "party page",

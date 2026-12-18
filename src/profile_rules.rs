@@ -156,6 +156,10 @@ fn rule(parts: &[&str]) -> Option<Kind> {
         ["trace", "name"] => Name,
         ["potion", "repairHammer", "pct"] => Whole(1, 99),
         ["town", "lockedSlots", "bag" | "pet"] => Slots,
+        ["pet", "attack", "on" | "recall"] => Switch,
+        ["pet", "attack", "radius"] => Whole(3, 50),
+        ["pet", "attack", "timeout"] => Whole(1, 15),
+        ["pet", "attack", "resend"] => Whole(3, 30),
         ["party", "title"] => Title,
         _ => return None,
     })

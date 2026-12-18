@@ -71,6 +71,8 @@ pub struct Profile {
     pub travel: bool,
     /// The Item Mall buyer.
     pub mall: crate::mall::MallSettings,
+    /// pet.attack: orders for the attack pet (pet_attack.rs).
+    pub pet_attack: crate::pet_attack::PetAttackSettings,
     /// goldStorage.on (native, exchange.rs): this character is the gold storage character: it stands
     /// in town and takes the other characters' gold by exchange; it never hunts.
     pub storage_on: bool,
@@ -118,6 +120,7 @@ impl Default for Profile {
             center_level: true,
             travel: true,
             mall: Default::default(),
+            pet_attack: Default::default(),
             storage_on: false,
         }
     }
@@ -205,6 +208,7 @@ pub fn load(character: &str) -> Profile {
     }
     p.travel = h["travel"].as_bool() != Some(false);
     p.mall = crate::mall::MallSettings::from_profile(pr);
+    p.pet_attack = crate::pet_attack::PetAttackSettings::from_profile(pr);
     p.storage_on = pr["goldStorage"]["on"].as_bool().unwrap_or(false);
     p
 }
