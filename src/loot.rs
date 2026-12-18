@@ -89,17 +89,30 @@ impl Pickup {
     }
 
 
-    /// True = the pet collects it.
-    pub fn by_pet(&self, tf: u32) -> bool {
-        match self.by.get(category(tf)).map(String::as_str) {
+    fn category_by_pet(&self, cat: &str) -> bool {
+        match self.by.get(cat).map(String::as_str) {
             Some("pet") => true,
             Some("character") => false,
             _ => self.collector_pet,
         }
     }
 
+    /// True = the pet collects it.
+    pub fn by_pet(&self, tf: u32) -> bool {
+        self.category_by_pet(category(tf))
+    }
+
+    /// True when the pickup settings can send drops to the pickup pet.
     pub fn pet_mode(&self) -> bool {
-        self.collector_pet || CATEGORIES.iter().any(|c| self.kinds.get(*c) == Some(&true) && self.by.get(*c).map(String::as_str) == Some("pet"))
+        if !self.enabled {
+            return false;
+        }
+        let any_include = self.include.iter().any(|s| !s.is_empty());
+        let any_pick_yes = self.rules.values().any(|(pick, act)| pick == "yes" && act != "drop");
+        CATEGORIES.iter().any(|&c| {
+            self.category_by_pet(c)
+                && (self.collector_pet || self.kinds.get(c) == Some(&true) || (c == "equipment" && self.sox_only) || any_include || any_pick_yes)
+        })
     }
 }
 
@@ -176,6 +189,16 @@ pub fn pickup_pet<'a>(w: &'a World) -> Option<(u32, &'a Pet, &'a Entity)> {
         let e = w.ents.get(gid)?;
         (p.band == 4 && !p.dead && p.hp > 0 && p.capacity > 0 && e.kind == Kind::Cos && e.owner_gid == Some(w.me.gid) && e.ref_id == p.ref_id)
             .then_some((*gid, p, e))
+    })
+}
+
+/// Our living pickup pet (band 4, with a bag) from its pet record, even while its entity is not
+/// in view (for instance just after a teleport). If the entity is in view, it still must belong
+/// to us.
+pub fn pickup_pet_bag<'a>(w: &'a World) -> Option<(u32, &'a Pet)> {
+    w.pets.iter().find_map(|(gid, p)| {
+        let entity_ok = w.ents.get(gid).is_none_or(|e| e.kind == Kind::Cos && e.owner_gid == Some(w.me.gid) && e.ref_id == p.ref_id);
+        (p.band == 4 && !p.dead && p.hp > 0 && p.capacity > 0 && entity_ok).then_some((*gid, p))
     })
 }
 

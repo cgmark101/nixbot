@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use nix_native::{
     cmd,
-    loot::{Looter, Pickup},
+    loot::{self, Looter, Pickup},
     pet_loot,
     refs::{self, ItemRef, ObjRef, RefView},
     wire::Pos,
@@ -555,4 +555,125 @@ fn a_star_find_is_counted() {
     put(&mut w, PET, 1, 4000, 1, 0);
     l.pet_tick(&w, &r, &p, None, ms(t0, 1000));
     assert_eq!((l.sox, l.found.clone()), (1, vec![(4000, 1, Some(0))]));
+}
+
+/// With the character as default collector and a category off, the pet still collects drops in
+/// that category wanted via SoX only, Include names, or an item rule (pick "yes").
+#[test]
+fn pet_collects_override_drops_when_category_switch_is_off() {
+    let r = refs();
+    let spot = at(1000.0);
+    let base = || {
+        let mut p = Pickup { enabled: true, collector_pet: false, radius: 300.0, retries: 2, ..Default::default() };
+        p.by.insert("equipment".into(), "pet".into());
+        p
+    };
+
+    // SoX only with equipment off: the pet fetches Moon, the character leaves it to the pet.
+    let mut w = world(&r);
+    w.ents.insert(7, ground(MOON, 1040.0));
+    let mut p = base();
+    p.sox_only = true;
+    assert!(p.pet_mode());
+    assert_eq!(Looter::default().begin(&w, &r, &p, &spot, 300.0, Instant::now()), None);
+    assert_eq!(Looter::default().pet_tick(&w, &r, &p, None, Instant::now()), Some(cmd::pet_pickup(PET, 7)));
+
+    // Include names with equipment off.
+    let mut w = world(&r);
+    w.ents.insert(7, ground(SWORD, 1040.0));
+    let mut p = base();
+    p.include = vec!["blade".into()];
+    assert!(p.pet_mode());
+    assert_eq!(Looter::default().begin(&w, &r, &p, &spot, 300.0, Instant::now()), None);
+    assert_eq!(Looter::default().pet_tick(&w, &r, &p, None, Instant::now()), Some(cmd::pet_pickup(PET, 7)));
+
+    // Per-item rule pick "yes" with equipment off.
+    let mut p = base();
+    p.rules.insert(SWORD, ("yes".into(), String::new()));
+    assert!(p.pet_mode());
+    assert_eq!(Looter::default().begin(&w, &r, &p, &spot, 300.0, Instant::now()), None);
+    assert_eq!(Looter::default().pet_tick(&w, &r, &p, None, Instant::now()), Some(cmd::pet_pickup(PET, 7)));
+}
+
+/// `pet_mode` stays off when pickup is disabled or no drop can ever go to the pet.
+#[test]
+fn pet_mode_is_off_when_nothing_goes_to_the_pet() {
+    let r = refs();
+    let mut w = world(&r);
+    w.ents.insert(7, ground(SWORD, 1040.0));
+
+    // Pickup disabled.
+    let off = Pickup { enabled: false, ..pickup() };
+    assert!(!off.pet_mode());
+
+    // Category assigned to pet, but off and no SoX/include/rule override.
+    let mut idle = Pickup { enabled: true, collector_pet: false, radius: 300.0, retries: 2, ..Default::default() };
+    idle.by.insert("equipment".into(), "pet".into());
+    assert!(!idle.pet_mode());
+    assert_eq!(Looter::default().pet_tick(&w, &r, &idle, None, Instant::now()), None);
+
+    // A "drop" rule beats pick "yes", and "no" / "" pick nothing.
+    for (pick, act) in [("yes", "drop"), ("no", ""), ("", "store")] {
+        let mut p = idle.clone();
+        p.rules.insert(SWORD, (pick.into(), act.into()));
+        assert!(!p.pet_mode(), "pick={pick} act={act}");
+    }
+
+    // Empty include string does not count.
+    let mut blank_inc = idle.clone();
+    blank_inc.include = vec![String::new()];
+    assert!(!blank_inc.pet_mode());
+
+    // SoX only applies to equipment, not gold.
+    let mut sox_gold = Pickup { enabled: true, collector_pet: false, sox_only: true, radius: 300.0, retries: 2, ..Default::default() };
+    sox_gold.by.insert("gold".into(), "pet".into());
+    assert!(!sox_gold.pet_mode());
+
+    // Default collector is pet, but every category is overridden to character.
+    let mut all_char = pickup();
+    for c in loot::CATEGORIES {
+        all_char.by.insert(c.into(), "character".into());
+    }
+    assert!(!all_char.pet_mode());
+    assert_eq!(Looter::default().pet_tick(&w, &r, &all_char, None, Instant::now()), None);
+}
+
+/// `pickup_pet_bag` finds our living pickup pet even while its entity is not in view, and still
+/// rejects dead, wrong-band, or mismatched entities when one is in view.
+#[test]
+fn pickup_pet_bag_works_without_spawned_entity() {
+    let r = refs();
+    let mut w = world(&r);
+    assert_eq!(loot::pickup_pet_bag(&w).map(|(g, _)| g), Some(PET));
+
+    // Entity despawned (e.g. teleport): `pickup_pet` needs the entity, `pickup_pet_bag` does not.
+    let ent = w.ents.remove(&PET).unwrap();
+    assert!(loot::pickup_pet(&w).is_none());
+    assert_eq!(loot::pickup_pet_bag(&w).map(|(g, _)| g), Some(PET));
+
+    // Dead, 0 HP, 0 capacity, or non-pickup band: not returned.
+    for mutate in [
+        Box::new(|w: &mut World| w.pets.get_mut(&PET).unwrap().dead = true) as Box<dyn Fn(&mut World)>,
+        Box::new(|w: &mut World| w.pets.get_mut(&PET).unwrap().hp = 0),
+        Box::new(|w: &mut World| w.pets.get_mut(&PET).unwrap().capacity = 0),
+        Box::new(|w: &mut World| w.pets.get_mut(&PET).unwrap().band = 3),
+    ] {
+        let mut w2 = world(&r);
+        w2.ents.remove(&PET);
+        mutate(&mut w2);
+        assert!(loot::pickup_pet_bag(&w2).is_none());
+    }
+
+    // When the entity IS in view, it still must be our COS of the same ref.
+    for mutate in [
+        Box::new(|e: &mut Entity| e.owner_gid = Some(ME + 1)) as Box<dyn Fn(&mut Entity)>,
+        Box::new(|e: &mut Entity| e.kind = Kind::Monster),
+        Box::new(|e: &mut Entity| e.ref_id = PET_REF + 1),
+    ] {
+        let mut w2 = world(&r);
+        let mut bad = ent.clone();
+        mutate(&mut bad);
+        w2.ents.insert(PET, bad);
+        assert!(loot::pickup_pet_bag(&w2).is_none());
+    }
 }
