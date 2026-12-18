@@ -82,9 +82,10 @@ pub fn attack_pet(w: &World) -> Option<(u32, &crate::world::Entity)> {
     loot::attack_pet(w).map(|(g, _, e)| (g, e))
 }
 
-/// A monster the character may order the pet on.
+/// Whatever living monster the bot fights (it may be one that hits the character whatever its flags): the server
+/// validates the rest.
 fn attackable(w: &World, g: u32) -> bool {
-    w.ents.get(&g).is_some_and(|e| e.kind == Kind::Monster && !e.dead && e.hp != Some(0) && e.attack_flags & 0x10 != 0)
+    w.ents.get(&g).is_some_and(|e| e.kind == Kind::Monster && !e.dead && e.hp != Some(0))
 }
 
 impl PetAttack {
@@ -123,7 +124,9 @@ impl PetAttack {
             }
             return None;
         };
-        if far {
+        // The call-back comes only before the first order for a target: a follow later would cancel the pet's fight
+        // (OpenSRO cosfollow.go cancelPetCombat), and the pet may well run beyond the radius after its monster.
+        if far && self.last_attack.is_none() {
             match self.calling {
                 None => {
                     self.calling = Some(now);
@@ -178,5 +181,52 @@ impl Bot {
                 cmd::pet_follow(pet)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        gear::Swap,
+        profile::Profile,
+        refs,
+        wire::Pos,
+        world::{Entity, Pet},
+    };
+
+    fn at(x: f32) -> Pos {
+        Pos { region: 25256, x, y: 0.0, z: 450.0 }
+    }
+
+    fn ent(kind: Kind, x: f32, ref_id: u32, owner: Option<u32>) -> Entity {
+        Entity { ref_id, kind, pos: at(x), name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: owner }
+    }
+
+    /// A hunting bot with an attack pet and a target, whose pet order would go out.
+    fn fixture() -> (Bot, World, RefView, Instant) {
+        crate::paths::test_data_dir("pet-attack-unit");
+        let mut w = World::default();
+        w.me.gid = 1;
+        w.me.pos = at(1000.0);
+        w.ents.insert(10, ent(Kind::Monster, 1050.0, 1933, None));
+        w.pets.insert(20, Pet { ref_id: 2200, band: 3, hp: 100, ..Default::default() });
+        w.ents.insert(20, ent(Kind::Cos, 1010.0, 2200, Some(1)));
+        let mut p = Profile::default();
+        p.pet_attack.on = true;
+        let mut bot = Bot::new(p, w.me.pos);
+        bot.target = Some(10);
+        (bot, w, RefView::new(refs::empty()), Instant::now())
+    }
+
+    #[test]
+    fn the_fixture_orders_and_a_trip_does_not() {
+        let (mut bot, w, r, t0) = fixture();
+        assert_eq!(bot.pet_attack_tick(&w, &r, t0), Some(cmd::pet_attack(20, 10)));
+        // A weapon cycle owns the character.
+        let (mut bot, w, r, t0) = fixture();
+        bot.swap = Some(Swap::restore_only(1, None, t0));
+        assert_eq!(bot.pet_attack_tick(&w, &r, t0), None);
+        // A journey (teleporters, ferries) owns it too: the check is the same `travel.is_none()`.
     }
 }

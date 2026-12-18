@@ -183,7 +183,7 @@ pub fn pickup_pet<'a>(w: &'a World) -> Option<(u32, &'a Pet, &'a Entity)> {
 pub fn attack_pet<'a>(w: &'a World) -> Option<(u32, &'a Pet, &'a Entity)> {
     w.pets.iter().find_map(|(gid, p)| {
         let e = w.ents.get(gid)?;
-        (p.band == 3 && !p.dead && p.hp > 0 && e.kind == Kind::Cos && e.owner_gid == Some(w.me.gid) && e.ref_id == p.ref_id).then_some((*gid, p, e))
+        (p.band == 3 && !p.dead && p.hp > 0 && !e.dead && e.hp != Some(0) && e.kind == Kind::Cos && e.owner_gid == Some(w.me.gid) && e.ref_id == p.ref_id).then_some((*gid, p, e))
     })
 }
 

@@ -9,6 +9,7 @@ use nix_native::{
     profile::Profile,
     profile_edit,
     refs::{self, ObjRef, RefView, SkillRef},
+    walk::Walk,
     wire::Pos,
     world::{Entity, Kind, Pet, World},
 };
@@ -243,4 +244,87 @@ fn no_orders_while_a_trip_owns_the_character() {
     // Dead: nothing.
     w.me.dead = true;
     assert!(orders(&bot.tick(&w, &r, None, ms(t0, 20_000))).is_empty());
+}
+
+#[test]
+fn the_call_back_is_only_before_the_first_order() {
+    let (mut w, r, p) = setup(true);
+    add_pet(&mut w, PET, 3, 1010.0);
+    w.ents.insert(A, monster(1250.0)); // 25 m away
+    let mut bot = Bot::new(p, w.me.pos);
+    let t0 = Instant::now();
+    assert_eq!(orders(&bot.tick(&w, &r, None, t0)), vec![cmd::pet_attack(PET, A)]);
+    // The pet runs to the monster, farther than the radius from the character: no follow, the resend on time.
+    w.ents.get_mut(&PET).unwrap().pos = at(1240.0);
+    for t in [1000, 2000, 4900] {
+        assert!(orders(&bot.tick(&w, &r, None, ms(t0, t))).is_empty(), "{t}");
+    }
+    assert_eq!(orders(&bot.tick(&w, &r, None, ms(t0, 5000))), vec![cmd::pet_attack(PET, A)]);
+    assert!(!bot.events.iter().any(|e| e.contains("called back")), "{:?}", bot.events);
+}
+
+#[test]
+fn the_pet_gets_whatever_monster_the_bot_fights() {
+    let (mut w, r, p) = setup(true);
+    add_pet(&mut w, PET, 3, 1400.0);
+    w.ents.get_mut(&A).unwrap().attack_flags = 0;
+    let mut bot = Bot::new(p, w.me.pos);
+    // Not offered as a new target, but hitting the character: the bot fights it.
+    w.combat.attackers.insert(A, Instant::now());
+    let t0 = Instant::now();
+    assert_eq!(orders(&bot.tick(&w, &r, None, t0)), vec![cmd::pet_follow(PET)]);
+    w.ents.get_mut(&PET).unwrap().pos = at(1010.0);
+    assert_eq!(orders(&bot.tick(&w, &r, None, ms(t0, 1000))), vec![cmd::pet_attack(PET, A)]);
+}
+
+#[test]
+fn a_pet_with_no_hp_left_is_no_attack_pet() {
+    let (mut w, r, p) = setup(true);
+    add_pet(&mut w, PET, 3, 1010.0);
+    w.ents.get_mut(&PET).unwrap().hp = Some(0);
+    let mut bot = Bot::new(p, w.me.pos);
+    let t0 = Instant::now();
+    assert!(orders(&bot.tick(&w, &r, None, t0)).is_empty());
+    w.ents.get_mut(&PET).unwrap().hp = Some(10);
+    w.ents.get_mut(&PET).unwrap().dead = true;
+    assert!(orders(&bot.tick(&w, &r, None, ms(t0, 1000))).is_empty());
+    w.ents.get_mut(&PET).unwrap().dead = false;
+    assert_eq!(orders(&bot.tick(&w, &r, None, ms(t0, 2000))), vec![cmd::pet_attack(PET, A)]);
+}
+
+#[test]
+fn with_both_pets_only_the_attack_pet_is_ordered() {
+    let (mut w, r, p) = setup(true);
+    add_pet(&mut w, PICKUP, 4, 1005.0);
+    add_pet(&mut w, PET, 3, 1010.0);
+    let mut bot = Bot::new(p, w.me.pos);
+    let t0 = Instant::now();
+    let f = bot.tick(&w, &r, None, t0);
+    assert_eq!(orders(&f), vec![cmd::pet_attack(PET, A)]);
+    // A far pickup pet is not called back either.
+    w.ents.get_mut(&PICKUP).unwrap().pos = at(1900.0);
+    for i in 1..8 {
+        assert!(orders(&bot.tick(&w, &r, None, ms(t0, i * 1000))).iter().all(|o| o.1[..4] == PET.to_le_bytes()));
+    }
+}
+
+#[test]
+fn no_orders_in_a_walk_storage_mode_leave_or_teleport() {
+    let t0 = Instant::now();
+    let cases: [(&str, fn(&mut Bot, &mut World)); 4] = [
+        ("walk", |b, w| b.walk = Some(Walk::start(at(3000.0), &w.me.pos, "the spot", Instant::now()).unwrap())),
+        ("storage", |b, _| b.profile.storage_on = true),
+        ("leave", |b, _| b.leave = Some("test".into())),
+        ("teleport", |_, w| w.combat.teleporting = true),
+    ];
+    for (name, set) in cases {
+        let (mut w, r, p) = setup(true);
+        add_pet(&mut w, PET, 3, 1010.0);
+        let mut bot = Bot::new(p, w.me.pos);
+        set(&mut bot, &mut w);
+        for i in 0..4 {
+            let f = bot.tick(&w, &r, None, ms(t0, i * 1000));
+            assert!(orders(&f).is_empty(), "{name}: {f:?}");
+        }
+    }
 }
