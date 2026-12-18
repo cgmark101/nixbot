@@ -107,6 +107,11 @@ fn application(a: u32, b: u32, name: &str) -> Vec<u8> {
     p
 }
 
+fn push_request(w: &mut World, a: u32, b: u32, name: &str, expires: Instant) {
+    w.matching.request = Some(Application { a, b, name: name.into(), expires });
+    w.matching.request_seq = w.matching.request_seq.wrapping_add(1);
+}
+
 fn invite(from: u32) -> Vec<u8> {
     let mut p = vec![2];
     p.extend_from_slice(&from.to_le_bytes());
@@ -251,7 +256,8 @@ fn a_relisted_main_gets_the_new_number() {
     assert!(frames[1].1 >= 2500 + 20_000, "{frames:?}");
 }
 
-/// 6. A listing for levels 30-40 and this character at 25: no application, no further page.
+/// 6. A listing for levels 30-40 and this character at 25: no application, rests before re-checking
+/// the board, and wakes up at once when the level opens it.
 #[test]
 fn a_level_range_that_leaves_us_out_stops_the_board() {
     let r = refs();
@@ -262,14 +268,24 @@ fn a_level_range_that_leaves_us_out_stops_the_board() {
     let t0 = Instant::now();
     assert_eq!(p.tick(&w, &r, &set, t0), Some(party::page(1)));
     w.apply(0xB588, &board(1, 1, &[(61, "Aspen", 2, 3, 30, 40)]), &r);
-    for n in (2500..=90_000).step_by(500) {
+    // Nothing during the 20 s rest after seeing the blocking listing.
+    for n in (2500..22_500).step_by(500) {
         assert_eq!(p.tick(&w, &r, &set, ms(t0, n)), None, "{n}: {}", p.message);
     }
     assert!(p.message.contains("30-40"), "{}", p.message);
-    // Level 30: a page for the present number, then the application.
+    let note = p.message.clone();
+    // After the rest: checks the board again, never applies while still out of range, keeps the same line.
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 22_500)), Some(party::page(1)));
+    assert_eq!(p.message, note);
+    w.apply(0xB588, &board(1, 1, &[(61, "Aspen", 2, 3, 30, 40)]), &r);
+    for n in (23_000..30_000).step_by(500) {
+        assert_eq!(p.tick(&w, &r, &set, ms(t0, n)), None, "{n}: {}", p.message);
+    }
+    assert_eq!(p.message, note);
+    // Level 30 during the rest: a page at once for its present number, then the application.
     w.me.level = 30;
-    assert_eq!(p.tick(&w, &r, &set, ms(t0, 90_500)), Some(party::page(1)));
-    assert_eq!(p.tick(&w, &r, &set, ms(t0, 93_000)), Some(party::join(61)));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 30_000)), Some(party::page(1)));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 32_500)), Some(party::join(61)));
 }
 
 /// The full listing in tests/party.rs, with the size its options give: 4 of 4 without exp share.
@@ -584,7 +600,7 @@ fn an_expired_application_gets_no_reply_and_does_not_stop_a_listing() {
     ack.extend_from_slice(&5u32.to_le_bytes());
     w.apply(0xB6FF, &ack, &r);
     let t0 = Instant::now();
-    w.matching.request = Some(Application { a: 7, b: 8, name: "Elm".into(), expires: t0 });
+    push_request(&mut w, 7, 8, "Elm", t0);
     let set = PartySettings { auto_accept: true, ..leader_set() };
     let mut p = Party::default();
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 1000)), Some(party::answer(7, 8, 2)));
@@ -634,7 +650,7 @@ fn the_rest_begins_after_the_third_wait() {
     assert!(p.message.contains("3 times"), "{}", p.message);
 }
 
-/// 18. The accept list ignores case and names the one left out.
+/// 18. The accept list ignores case and declines anyone not on it, naming them.
 #[test]
 fn the_accept_list_ignores_case() {
     let r = refs();
@@ -645,7 +661,7 @@ fn the_accept_list_ignores_case() {
     let mut w = world();
     w.apply(0x75BF, &application(7, 8, "cee"), &r);
     let mut p = Party::default();
-    assert_eq!(p.tick(&w, &r, &set, Instant::now()), None);
+    assert_eq!(p.tick(&w, &r, &set, Instant::now()), Some(party::answer(7, 8, 0)));
     assert!(p.message.contains("cee"), "{}", p.message);
 }
 
@@ -885,14 +901,14 @@ fn answers_are_a_click_apart() {
     // A "no reply", then a yes.
     let set = PartySettings { auto_accept: true, ..Default::default() };
     let mut w = world();
-    w.matching.request = Some(Application { a: 1, b: 1, name: "Elm".into(), expires: t0 });
+    push_request(&mut w, 1, 1, "Elm", t0);
     let mut p = Party::default();
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 100)), Some(party::answer(1, 1, 2)));
-    w.matching.request = Some(Application { a: 2, b: 2, name: "Elm".into(), expires: t0 + Duration::from_secs(60) });
+    push_request(&mut w, 2, 2, "Elm", t0 + Duration::from_secs(60));
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 1500)), None);
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 1600)), Some(party::answer(2, 2, 1)));
     // A yes, then a "no reply".
-    w.matching.request = Some(Application { a: 3, b: 3, name: "Elm".into(), expires: t0 });
+    push_request(&mut w, 3, 3, "Elm", t0);
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 3000)), None);
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 3100)), Some(party::answer(3, 3, 2)));
 }
@@ -1019,24 +1035,24 @@ fn which_applications_hold_a_listing_back() {
     let r = refs();
     let t0 = Instant::now();
     let set = PartySettings { auto_accept: true, accept_names: vec!["bee".into()], ..leader_set() };
-    // Not on the accept list, left for the player: no listing while it waits; once expired, "no
-    // reply", then the listing.
+    // Not on the accept list: declined right away, then the listing goes out without a 10 s wait.
     let mut w = world();
-    w.matching.request = Some(Application { a: 1, b: 1, name: "cee".into(), expires: t0 + Duration::from_secs(10) });
+    push_request(&mut w, 1, 1, "cee", t0 + Duration::from_secs(10));
     let mut p = Party::default();
-    for n in (0..10_000).step_by(500) {
-        assert_eq!(p.tick(&w, &r, &set, ms(t0, n)), None, "{n}");
-    }
+    assert_eq!(p.tick(&w, &r, &set, t0), Some(party::answer(1, 1, 0)));
     assert!(p.message.contains("cee"), "{}", p.message);
-    assert_eq!(p.tick(&w, &r, &set, ms(t0, 10_000)), Some(party::answer(1, 1, 2)));
-    assert_eq!(op(&p.tick(&w, &r, &set, ms(t0, 10_500))), Some(0x76FF));
+    // While waiting for the answer gap to decline another unlisted applicant: no listing meanwhile.
+    push_request(&mut w, 1, 2, "cee", t0 + Duration::from_secs(10));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 500)), None, "waiting to decline: no listing");
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 1500)), Some(party::answer(1, 2, 0)));
+    assert_eq!(op(&p.tick(&w, &r, &set, ms(t0, 2000))), Some(0x76FF));
     // A listed applicant waiting for the answer gap: no listing meanwhile.
     let mut w = world();
-    w.matching.request = Some(Application { a: 1, b: 1, name: "Elm".into(), expires: t0 });
+    push_request(&mut w, 1, 1, "Elm", t0);
     let mut p = Party::default();
     let open = PartySettings { accept_names: vec![], ..set };
     assert_eq!(p.tick(&w, &r, &open, ms(t0, 100)), Some(party::answer(1, 1, 2)));
-    w.matching.request = Some(Application { a: 2, b: 2, name: "Elm".into(), expires: t0 + Duration::from_secs(60) });
+    push_request(&mut w, 2, 2, "Elm", t0 + Duration::from_secs(60));
     assert_eq!(p.tick(&w, &r, &open, ms(t0, 600)), None, "the applicant waits: no listing");
     assert_eq!(p.tick(&w, &r, &open, ms(t0, 1600)), Some(party::answer(2, 2, 1)));
     assert_eq!(op(&p.tick(&w, &r, &open, ms(t0, 2100))), Some(0x76FF));
@@ -1144,4 +1160,135 @@ fn the_next_page_counts_from_the_page_asked() {
     w.apply(0xB588, &board(3, 3, &[]), &r);
     assert_eq!(p.tick(&w, &r, &set, ms(t0, 7500)), None);
     assert!(p.message.contains("recruiting"), "{}", p.message);
+}
+
+/// A listed player who leaves and applies again to the same listing (same a, b) is accepted again,
+/// even after a prior accept or expiry with those same ids.
+#[test]
+fn a_returning_applicant_with_the_same_ids_is_accepted_again() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = PartySettings { auto_accept: true, accept_names: vec!["bee".into()], ..Default::default() };
+    let mut w = world();
+    let mut p = Party::default();
+    // First application: accepted once.
+    w.apply(0x75BF, &application(7, 8, "Bee"), &r);
+    assert_eq!(p.tick(&w, &r, &set, t0), Some(party::answer(7, 8, 1)));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 2000)), None);
+    // Same player re-applies to the same listing with the same (a, b): accepted again.
+    w.apply(0x75BF, &application(7, 8, "Bee"), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 2500)), Some(party::answer(7, 8, 1)));
+    // An expired application answered "no reply" (2) does not block a fresh retry with the same (a, b).
+    push_request(&mut w, 7, 8, "Bee", ms(t0, 4000));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 4500)), Some(party::answer(7, 8, 2)));
+    push_request(&mut w, 7, 8, "Bee", ms(t0, 20_000));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 6500)), Some(party::answer(7, 8, 1)));
+}
+
+/// An unlisted applicant is declined right away (0) instead of sitting for 10 s, so a listed
+/// player applying next is accepted without waiting out an expiry.
+#[test]
+fn an_unlisted_applicant_is_declined_and_does_not_block_a_listed_one() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = PartySettings { auto_accept: true, accept_names: vec!["bee".into()], ..Default::default() };
+    let mut w = world();
+    let mut p = Party::default();
+    w.apply(0x75BF, &application(1, 2, "Cee"), &r);
+    assert_eq!(p.tick(&w, &r, &set, t0), Some(party::answer(1, 2, 0)));
+    assert!(p.message.contains("declining Cee"), "{}", p.message);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 2000)), None, "declined once");
+    w.apply(0x75BF, &application(1, 3, "Bee"), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 2500)), Some(party::answer(1, 3, 1)));
+    assert!(p.message.contains("accepting Bee"), "{}", p.message);
+    // With an empty accept list, everyone is accepted.
+    let open = PartySettings { accept_names: vec![], ..set };
+    w.apply(0x75BF, &application(1, 4, "Cee"), &r);
+    assert_eq!(p.tick(&w, &r, &open, ms(t0, 4500)), Some(party::answer(1, 4, 1)));
+}
+
+/// A full listing is checked again after the board rest so a returning member joins as soon as a
+/// seat opens (and a widened level range is picked up the same way).
+#[test]
+fn a_full_listing_is_checked_again_and_joined_when_a_seat_opens() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = joiner();
+    let mut w = world();
+    let mut p = Party::default();
+    assert_eq!(p.tick(&w, &r, &set, t0), Some(party::page(1)));
+    w.apply(0xB588, &board(1, 1, &[(61, "Aspen", 8, 3, 1, 90)]), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 2500)), None);
+    assert!(p.message.contains("full"), "{}", p.message);
+    let note = p.message.clone();
+    for n in (3000..22_500).step_by(500) {
+        assert_eq!(p.tick(&w, &r, &set, ms(t0, n)), None, "{n}: {}", p.message);
+    }
+    // After BOARD_REST (20 s): reads page 1 again without changing the line.
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 22_500)), Some(party::page(1)));
+    assert_eq!(p.message, note);
+    // Still full: rests another 20 s without applying.
+    w.apply(0xB588, &board(1, 1, &[(61, "Aspen", 8, 3, 1, 90)]), &r);
+    for n in (23_000..45_000).step_by(500) {
+        assert_eq!(p.tick(&w, &r, &set, ms(t0, n)), None, "{n}: {}", p.message);
+    }
+    // Next check: a seat opened (7/8), so the joiner applies right away.
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 45_000)), Some(party::page(1)));
+    w.apply(0xB588, &board(1, 1, &[(61, "Aspen", 7, 3, 1, 90)]), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 47_500)), Some(party::join(61)));
+}
+
+/// Dissolving, leaving, losing leadership or a refused modify clears our own listing id so the
+/// leader registers anew instead of thinking it is still listed; another member leaving keeps it.
+#[test]
+fn stale_own_listing_is_cleared_when_party_ends_or_modify_fails() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = leader_set();
+    let ack = |id: u32| {
+        let mut b = vec![1];
+        b.extend_from_slice(&id.to_le_bytes());
+        b
+    };
+
+    // Dissolve (0x3E58 [1]) clears own and triggers a fresh register.
+    let mut w = leading(3, &[(BIRCH, "Birch")]);
+    let mut p = Party::default();
+    assert_eq!(op(&p.tick(&w, &r, &set, t0)), Some(0x76FF));
+    w.apply(0xB6FF, &ack(77), &r);
+    assert_eq!(w.matching.own, Some(77));
+    w.apply(0x3E58, &[1], &r);
+    assert_eq!(w.matching.own, None);
+    assert_eq!(op(&p.tick(&w, &r, &set, ms(t0, 30_000))), Some(0x76FF));
+
+    // Another member leaving keeps our listing; leaving ourselves clears it.
+    let mut w = leading(3, &[(BIRCH, "Birch"), (ASPEN, "Aspen")]);
+    w.apply(0xB6FF, &ack(78), &r);
+    let mut left_other = vec![3];
+    left_other.extend_from_slice(&BIRCH.to_le_bytes());
+    w.apply(0x3E58, &left_other, &r);
+    assert_eq!(w.matching.own, Some(78));
+    let mut left_me = vec![3];
+    left_me.extend_from_slice(&ME.to_le_bytes());
+    w.apply(0x3E58, &left_me, &r);
+    assert_eq!(w.matching.own, None);
+
+    // Losing leadership clears our listing.
+    let mut w = leading(3, &[(BIRCH, "Birch")]);
+    w.apply(0xB6FF, &ack(79), &r);
+    let mut new_lead = vec![9];
+    new_lead.extend_from_slice(&BIRCH.to_le_bytes());
+    w.apply(0x3E58, &new_lead, &r);
+    assert_eq!(w.matching.own, None);
+
+    // A refused modify (0xB3DC [2][code]) clears own so the leader registers anew.
+    let mut w = world();
+    let mut p = Party::default();
+    assert_eq!(op(&p.tick(&w, &r, &set, t0)), Some(0x76FF));
+    w.apply(0xB6FF, &ack(80), &r);
+    let moved = PartySettings { min: 20, max: 40, ..set.clone() };
+    assert_eq!(op(&p.tick(&w, &r, &moved, ms(t0, 30_000))), Some(0x73DC));
+    w.apply(0xB3DC, &[2, 1], &r);
+    assert_eq!(w.matching.own, None);
+    assert_eq!(op(&p.tick(&w, &r, &moved, ms(t0, 60_000))), Some(0x76FF));
 }

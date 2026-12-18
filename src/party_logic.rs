@@ -113,9 +113,9 @@ pub struct Membership {
     applied_at: Option<Instant>,
     /// In the main's party at the last step.
     in_main: bool,
-    /// The last answer of any kind (consent or application), and the application answered.
+    /// The last answer of any kind (consent or application), and the application answered (`Matching::request_seq`).
     answered_at: Option<Instant>,
-    answered: Option<(u32, u32)>,
+    answered_seq: Option<u32>,
     /// The invitation consented to (`Social::invitation_seq`) and until when its party is waited for.
     invitation_seq: u32,
     invite_until: Option<Instant>,
@@ -294,7 +294,10 @@ impl Membership {
             // What the board last showed.
             if let Some(l) = m.rows.iter().find(|l| same(&l.leader, main)) {
                 if let Some(why) = Self::in_the_way(v, l) {
+                    // Rest before re-reading the board (a full seat may open or the leader may widen the range).
+                    self.board.next = 1;
                     self.board.blocked = Some(l.id);
+                    self.board.rest_until = Some(now + BOARD_REST);
                     *message = format!("{why}; not applying");
                     return None;
                 }
@@ -317,16 +320,11 @@ impl Membership {
             }
         }
         if let Some(id) = self.board.blocked {
-            match m.rows.iter().find(|l| l.id == id) {
-                Some(l) => match Self::in_the_way(v, l) {
-                    Some(why) => {
-                        *message = format!("{why}; not applying");
-                        return None;
-                    }
-                    // A level gained opens it: a page first, for its present number.
-                    None => self.board.blocked = None,
-                },
-                None => self.board.blocked = None,
+            let still_blocked = m.rows.iter().find(|l| l.id == id).is_some_and(|l| Self::in_the_way(v, l).is_some());
+            if !still_blocked {
+                // A level gained or the listing deleted opens it at once: a page first, for its present number.
+                self.board.blocked = None;
+                self.board.rest_until = None;
             }
         }
         if let Some(until) = self.board.rest_until {
@@ -334,6 +332,7 @@ impl Membership {
                 return None;
             }
             self.board.rest_until = None;
+            self.board.blocked = None;
         }
         let page = if self.board.next == 0 {
             *message = format!("looking for {main}'s listing on the party board");
@@ -375,8 +374,9 @@ impl Membership {
 
         // Applications, whether or not our listing is known here.
         let mut waiting = false;
-        if let Some(app) = &w.matching.request {
-            if self.answered != Some((app.a, app.b)) {
+        match &w.matching.request {
+            None => self.answered_seq = None,
+            Some(app) if self.answered_seq != Some(w.matching.request_seq) => {
                 let expired = now >= app.expires;
                 let listed = set.accept_names.is_empty() || set.accept_names.iter().any(|n| same(n, &app.name));
                 if !may_lead {
@@ -387,19 +387,24 @@ impl Membership {
                     waiting = true;
                 } else if expired {
                     if may_answer(self.answered_at, now) {
-                        self.answered = Some((app.a, app.b));
+                        self.answered_seq = Some(w.matching.request_seq);
                         self.answered_at = Some(now);
                         *message = format!("no reply to {}'s application (expired)", app.name);
                         return Some(party::answer(app.a, app.b, 2));
                     }
                     waiting = true;
                 } else if !listed {
-                    // Left for the player; while it waits it holds a listing back, as any application does.
-                    notes.push(format!("{} applied, not on the accept list; left for the player", app.name));
+                    // Decline unlisted players right away so the server's pending request slot clears for listed players.
+                    if may_answer(self.answered_at, now) {
+                        self.answered_seq = Some(w.matching.request_seq);
+                        self.answered_at = Some(now);
+                        *message = format!("declining {} (not on the accept list)", app.name);
+                        return Some(party::answer(app.a, app.b, 0));
+                    }
                     waiting = true;
                 } else {
                     if may_answer(self.answered_at, now) {
-                        self.answered = Some((app.a, app.b));
+                        self.answered_seq = Some(w.matching.request_seq);
                         self.answered_at = Some(now);
                         *message = format!("accepting {} into the party", app.name);
                         return Some(party::answer(app.a, app.b, 1));
@@ -407,6 +412,7 @@ impl Membership {
                     waiting = true;
                 }
             }
+            Some(_) => {}
         }
 
         if !set.auto_recruit {
