@@ -2338,3 +2338,77 @@ fn the_warehouse_path_says_it_kept_the_rod() {
     });
     assert_eq!(sim.log.iter().filter(|l| l.contains("keeping Cleric rod for the buff weapon cycle")).count(), 1, "{:?}", sim.log);
 }
+
+/// Pet SoX is still moved and deposited when the pet entity is not in `w.ents` (right after a
+/// return-scroll reset before the pet spawns in view, or if the pet fell behind in town).
+#[test]
+fn pet_sox_is_stored_when_pet_entity_is_absent_from_ents() {
+    data_dirs();
+    let mut sim = Sim::new(world(), settings());
+    sim.pet(5, &[(0, MOON, 1)]);
+    sim.w.ents.remove(&PET);
+    assert_eq!(sim.run(200), Some(VisitEnd::Leave { poor: false }), "{:?}", sim.log);
+    assert!(sim.sent.iter().any(|(_, (op, p))| *op == 0x706D && p[0] == 0x1A), "{:?}", sim.sent);
+    assert!(sim.sent.iter().any(|(_, (op, p))| *op == 0x706D && p[0] == 2), "{:?}", sim.sent);
+    assert!(sim.w.pets[&PET].bag.is_empty(), "{:?}", sim.log);
+    assert!(sim.w.bag.range(13..).all(|(_, s)| s.ref_id != MOON), "{:?}", sim.w.bag);
+}
+
+/// Bag full with a storable piece in the bag and SoX in the pet: the bag deposit frees a slot
+/// first, then the pet's SoX moves through that slot into the warehouse.
+#[test]
+fn a_bag_deposit_frees_a_slot_for_pet_sox() {
+    data_dirs();
+    let mut w = world();
+    w.bag.insert(20, Slot { ref_id: MOON, qty: 1, ..Default::default() });
+    let mut sim = Sim::new(w, settings());
+    sim.fill_bag();
+    sim.pet(5, &[(0, MOON, 1)]);
+    assert_eq!(sim.run(200), Some(VisitEnd::Leave { poor: false }), "{:?}", sim.log);
+    let deposited_bag = sim.sent.iter().position(|(_, f)| *f == cmd::storage_deposit(20, 0, STORAGE)).expect("bag SoX stored first");
+    let moved_pet = sim.sent.iter().position(|(_, f)| *f == cmd::pet_to_bag(PET, 0, 20)).expect("pet SoX moved into freed slot");
+    assert!(deposited_bag < moved_pet, "{:?}", sim.sent);
+    assert!(sim.w.pets[&PET].bag.is_empty(), "{:?}", sim.log);
+    assert!(sim.w.bag.range(13..).all(|(_, s)| s.ref_id != MOON), "{:?}", sim.w.bag);
+    assert!(sim.log.iter().all(|l| !l.contains("stayed in the pet")), "{:?}", sim.log);
+}
+
+/// Bag full and nothing frees a slot: the visit logs once that pet items stayed in the pet, and
+/// says nothing when the pet holds only items that would not have been moved anyway.
+#[test]
+fn a_full_bag_logs_when_pet_items_stay_in_the_pet() {
+    data_dirs();
+    // Storable SoX only.
+    let mut sim = Sim::new(world(), settings());
+    sim.fill_bag();
+    sim.pet(5, &[(0, MOON, 1)]);
+    assert_eq!(sim.run(60), Some(VisitEnd::Leave { poor: false }), "{:?}", sim.log);
+    assert_eq!(sim.w.pets[&PET].bag.len(), 1);
+    assert_eq!(
+        sim.log.iter().filter(|l| l.as_str() == "town: the character's bag is full; pet items could not be stored and stayed in the pet").count(),
+        1,
+        "{:?}",
+        sim.log
+    );
+
+    // Both sellable gear and storable SoX.
+    let mut sim = Sim::new(world(), settings());
+    sim.fill_bag();
+    sim.pet(5, &[(0, PLAIN_BLADE, 1), (1, MOON, 1)]);
+    assert_eq!(sim.run(60), Some(VisitEnd::Leave { poor: false }), "{:?}", sim.log);
+    assert_eq!(
+        sim.log.iter().filter(|l| l.as_str() == "town: the character's bag is full; pet items could not be sold or stored and stayed in the pet").count(),
+        1,
+        "{:?}",
+        sim.log
+    );
+
+    // Nothing the visit would sell or store (storeSox off, SoX protected from sale): no warning.
+    let mut s = settings();
+    s.store_sox = false;
+    let mut sim = Sim::new(world(), s);
+    sim.fill_bag();
+    sim.pet(5, &[(0, MOON, 1)]);
+    assert_eq!(sim.run(60), Some(VisitEnd::Leave { poor: false }), "{:?}", sim.log);
+    assert!(sim.log.iter().all(|l| !l.contains("stayed in the pet")), "{:?}", sim.log);
+}

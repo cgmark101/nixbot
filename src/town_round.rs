@@ -554,6 +554,14 @@ impl Round {
             let names: Vec<&str> = self.undone.iter().map(|r| npc_name(r)).collect();
             log.push(format!("town: left undone: {}", names.join(", ")));
         }
+        if !leave && self.only.is_none() {
+            match self.pet_blocked_by_full_bag(st, c) {
+                (true, true) => st.say(log, "town: the character's bag is full; pet items could not be sold or stored and stayed in the pet".into()),
+                (true, false) => st.say(log, "town: the character's bag is full; pet items could not be sold and stayed in the pet".into()),
+                (false, true) => st.say(log, "town: the character's bag is full; pet items could not be stored and stayed in the pet".into()),
+                (false, false) => {}
+            }
+        }
         let end = if leave || self.only.is_some() || low.is_empty() || s.leveling || (self.hunt_when_poor && poor) {
             if poor {
                 log.push("town: potions are still low for want of gold; leaving all the same".into());
@@ -1102,10 +1110,12 @@ impl Round {
     }
 
     /// A pet item to a free bag slot, to be sold or stored from there (the server trades from the
-    /// bag only). Without a free slot it waits in the pet.
+    /// bag only). Without a free slot it waits in the pet. Uses the pet's bag record directly so a
+    /// pet that has not yet spawned into `w.ents` after a teleport (or lagged out of view) is still
+    /// emptied.
     /// `trade`: only pet loot that can (true) or cannot (false) go across an exchange.
     fn pet_job(&self, st: &State, c: &Ctx, gid: Option<u32>, purpose: Purpose, trade: Option<bool>) -> Option<Job> {
-        let (pet, p, _) = loot::pickup_pet(c.w)?;
+        let (pet, p) = loot::pickup_pet_bag(c.w)?;
         let dst = town::free_bag_slot(c.w)?;
         for (src, s) in &p.bag {
             let thing = Thing::PetMove(*src, s.ref_id);
@@ -1129,6 +1139,34 @@ impl Round {
             });
         }
         None
+    }
+
+    /// Whether the pet still holds items this visit would have sold or stored, blocked only because
+    /// the character's bag had no free slot to pass them through.
+    fn pet_blocked_by_full_bag(&self, st: &State, c: &Ctx) -> (bool, bool) {
+        if town::free_bag_slot(c.w).is_some() {
+            return (false, false);
+        }
+        let Some((_, p)) = loot::pickup_pet_bag(c.w) else { return (false, false) };
+        let can_sell = !self.undone.contains(&"smith") && st.town.services.contains_key("smith");
+        let can_store = !self.undone.contains(&"storage")
+            && st.town.services.contains_key("storage")
+            && !st.given_up.contains(&Thing::StorageFull)
+            && crate::client::protocol_unchecked().is_none();
+        let (mut sell, mut store) = (false, false);
+        for (src, s) in &p.bag {
+            if st.given_up.contains(&Thing::PetMove(*src, s.ref_id)) {
+                continue;
+            }
+            let Some(item) = c.refs.item(s.ref_id) else { continue };
+            if can_sell && c.rules.sellable(s.ref_id, item) {
+                sell = true;
+            }
+            if can_store && c.rules.eligible(s.ref_id, item) {
+                store = true;
+            }
+        }
+        (sell, store)
     }
 
     fn ammo_job(&self, st: &State, c: &Ctx, gid: Option<u32>, shop: Option<&Shop>) -> Option<Job> {
