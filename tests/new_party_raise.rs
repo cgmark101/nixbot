@@ -68,7 +68,7 @@ fn home() -> Pos {
 }
 
 fn player(name: &str, x: f32, dead: bool) -> Entity {
-    Entity { ref_id: 1907, kind: Kind::Player, pos: at(x), name: Some(name.into()), hp: None, dead, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1907, kind: Kind::Player, pos: at(x), name: Some(name.into()), hp: None, dead, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn row(id: u32, name: &str, status: u8) -> Vec<u8> {

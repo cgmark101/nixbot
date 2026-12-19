@@ -474,7 +474,7 @@ fn the_standoff_keeps_away_from_the_monsters() {
 }
 
 fn ent(kind: Kind, name: Option<&str>, at: Pos) -> Entity {
-    Entity { ref_id: 1933, kind, pos: at, name: name.map(Into::into), hp: Some(500), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1933, kind, pos: at, name: name.map(Into::into), hp: Some(500), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 /// Ticks 300 ms apart, the server moving the character where it asks.

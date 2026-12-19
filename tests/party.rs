@@ -44,6 +44,7 @@ fn player(name: &str, x: f32, dead: bool) -> Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,

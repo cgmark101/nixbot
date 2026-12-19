@@ -233,7 +233,7 @@ fn a_better_ring_replaces_the_weaker_one() {
 
 /// A blacksmith visit: answers the select, the catalogue, moves (swap or refusal) and sales.
 fn smith_round(w: &mut World, r: &RefView, s: &TownSettings, refuse_moves: bool) -> (Vec<cmd::Frame>, Round) {
-    w.ents.insert(SMITH, Entity { ref_id: 2003, kind: Kind::Npc, pos: jangan(332.73, 1406.7), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(SMITH, Entity { ref_id: 2003, kind: Kind::Npc, pos: jangan(332.73, 1406.7), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     let acts = HashMap::new();
     let mut round = Round::default();
     let mut t = Instant::now();

@@ -39,7 +39,7 @@ fn refs() -> RefView {
 }
 
 fn player(name: &str) -> Entity {
-    Entity { ref_id: 1907, kind: Kind::Player, pos: at(120.0), name: Some(name.into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1907, kind: Kind::Player, pos: at(120.0), name: Some(name.into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn row(id: u32, name: &str) -> Vec<u8> {
@@ -1291,4 +1291,71 @@ fn stale_own_listing_is_cleared_when_party_ends_or_modify_fails() {
     w.apply(0xB3DC, &[2, 1], &r);
     assert_eq!(w.matching.own, None);
     assert_eq!(op(&p.tick(&w, &r, &moved, ms(t0, 60_000))), Some(0x76FF));
+}
+
+#[test]
+fn listing_refusal_0xb6ff_surfaces_code_backs_off_and_logs_once() {
+    use nix_native::{bot::Bot, profile::Profile};
+
+    let r = refs();
+    let t0 = Instant::now();
+    let set = leader_set();
+    let mut w = world();
+    let mut p = Party::default();
+
+    // First listing sent at t0.
+    assert_eq!(op(&p.tick(&w, &r, &set, t0)), Some(0x76FF));
+    // Refused with [2][u16 code 0x2c05]: decoded cleanly, logged in status, backs off 60 s.
+    w.apply(0xB6FF, &[2, 0x05, 0x2C], &r);
+    assert_eq!(w.decode_errors, 0, "{:?}", w.last_errors);
+    assert_eq!(w.matching.register_refusal, Some(0x2c05));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 500)), None);
+    assert!(p.message.contains("0x2c05") && p.message.contains("60 s"), "{}", p.message);
+    assert_eq!(party::summary(&w, Some(&p))["status"], p.message);
+
+    // No retry at 30 s (REGISTER_GAP) while in 60 s backoff; retries at 60.5 s.
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 30_500)), None);
+    assert_eq!(op(&p.tick(&w, &r, &set, ms(t0, 60_500))), Some(0x76FF));
+
+    // Second refusal doubles backoff to 120 s, then 240 s, 480 s, capped at 600 s.
+    let mut t = ms(t0, 60_500);
+    for expected_s in [120u64, 240, 480, 600, 600] {
+        w.apply(0xB6FF, &[2, 0x05, 0x2C], &r);
+        assert_eq!(p.tick(&w, &r, &set, t + Duration::from_millis(500)), None);
+        assert!(p.message.contains(&format!("{expected_s} s")), "{}", p.message);
+        t += Duration::from_secs(expected_s) - Duration::from_secs(1);
+        assert_eq!(p.tick(&w, &r, &set, t), None);
+        t += Duration::from_secs(2);
+        assert_eq!(op(&p.tick(&w, &r, &set, t)), Some(0x76FF));
+    }
+
+    // Changing the title resets the backoff and retries immediately; [1][id] clears refusal.
+    w.apply(0xB6FF, &[2, 0x07], &r);
+    assert_eq!(p.tick(&w, &r, &set, t + Duration::from_millis(500)), None);
+    assert!(p.message.contains("0x07"), "2-byte refusal fallback: {}", p.message);
+    let fixed = PartySettings { title: "clean title".into(), ..set.clone() };
+    assert_eq!(op(&p.tick(&w, &r, &fixed, t + Duration::from_secs(1))), Some(0x76FF));
+    let mut ack = vec![1];
+    ack.extend_from_slice(&91u32.to_le_bytes());
+    w.apply(0xB6FF, &ack, &r);
+    assert_eq!(w.matching.register_refusal, None);
+    assert_eq!(p.tick(&w, &r, &fixed, t + Duration::from_secs(2)), None);
+    assert_eq!(p.message, "listed (91)");
+
+    // Through Bot::tick: refusal updates party.status and emits one bot event without per-tick spam.
+    let mut prof = Profile::default();
+    prof.center = Some(w.me.pos);
+    prof.party = leader_set();
+    let mut w = world();
+    let mut bot = Bot::new(prof, w.me.pos);
+    let f = bot.tick(&w, &r, None, t0);
+    assert!(f.iter().any(|(c, _)| *c == 0x76FF));
+    w.apply(0xB6FF, &[2, 0x05, 0x2C], &r);
+    for step in 1..=10 {
+        bot.tick(&w, &r, None, ms(t0, step * 500));
+    }
+    let refusal_events: Vec<&String> = bot.events.iter().filter(|e| e.contains("0x2c05")).collect();
+    assert_eq!(refusal_events.len(), 1, "{:?}", bot.events);
+    let summary = party::summary(&w, Some(&bot.party));
+    assert!(summary["status"].as_str().unwrap_or("").contains("0x2c05"), "{summary}");
 }

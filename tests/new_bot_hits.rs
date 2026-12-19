@@ -33,6 +33,7 @@ fn ent(kind: Kind, name: Option<&str>, x: f32) -> Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0x10,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,

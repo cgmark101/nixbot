@@ -82,6 +82,9 @@ pub struct Matching {
     pub request: Option<Application>,
     /// Counts applications, so each is answered once even when the same player applies again.
     pub request_seq: u32,
+    /// Counts `0xB6FF` listing refusals (result != 1), and the last refusal code.
+    pub register_refusal_seq: u32,
+    pub register_refusal: Option<u16>,
     /// The last join result: (flag, detail/code).
     pub result: Option<(u8, u8)>,
 }
@@ -240,13 +243,26 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
                 m.rows.push(Listing { id, party, leader, members, kind, purpose, min, max, title });
             }
         }
-        // Register / modify ack: [1][u32 entry]... | [2][code].
+        // Register / modify ack: [1][u32 entry]... | [2][u16 code].
         0xB6FF | 0xB3DC => {
             if r.u8()? == 1 {
                 w.matching.own = Some(r.u32()?);
-            } else if op == 0xB3DC {
-                // Modifying our listing failed (for example, the server already removed it): register anew.
-                w.matching.own = None;
+                w.matching.register_refusal = None;
+            } else {
+                let code = if r.left() >= 2 {
+                    r.u16()?
+                } else if r.left() == 1 {
+                    r.u8()? as u16
+                } else {
+                    0
+                };
+                if op == 0xB3DC {
+                    // Modifying our listing failed (for example, the server already removed it): register anew.
+                    w.matching.own = None;
+                } else {
+                    w.matching.register_refusal_seq = w.matching.register_refusal_seq.wrapping_add(1);
+                    w.matching.register_refusal = Some(code);
+                }
             }
         }
         // Listing deleted: [1][u32 id].

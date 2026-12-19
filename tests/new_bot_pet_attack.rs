@@ -33,11 +33,11 @@ fn at(x: f32) -> Pos {
 }
 
 fn monster(x: f32) -> Entity {
-    Entity { ref_id: 1933, kind: Kind::Monster, pos: at(x), name: None, hp: Some(54), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1933, kind: Kind::Monster, pos: at(x), name: None, hp: Some(54), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn cos(x: f32, owner: u32) -> Entity {
-    Entity { ref_id: WOLF, kind: Kind::Cos, pos: at(x), name: None, hp: Some(100), dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: Some(owner) }
+    Entity { ref_id: WOLF, kind: Kind::Cos, pos: at(x), name: None, hp: Some(100), dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: Some(owner) }
 }
 
 fn add_pet(w: &mut World, gid: u32, band: u32, x: f32) {
@@ -50,7 +50,7 @@ fn setup(on: bool) -> (World, RefView, Profile) {
     // SAFETY: every test in this binary sets the same value.
     unsafe { std::env::set_var("NIX_NAVDATA", "0") };
     let mut r = RefView::new(refs::empty());
-    r.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), level: 10 });
+    r.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), codename: "".into(), level: 10 });
     r.local.skills.insert(STRIKE, SkillRef { group: 527, level: 3, name: "Strike".into(), target_required: true, action_ms: 500, mp: 10, ..Default::default() });
     let mut w = World::default();
     w.me.gid = ME;

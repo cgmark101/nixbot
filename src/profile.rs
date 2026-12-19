@@ -69,6 +69,10 @@ pub struct Profile {
     pub recall: Option<Pos>,
     /// hunt.travel: teleporters and ferries when no walk joins the ends.
     pub travel: bool,
+    /// hunt.skipPillars: skip trap, dimension and tomb pillars (non-moving or pillar/trap monsters).
+    pub skip_pillars: bool,
+    /// hunt.exclude: comma-separated monster names (or codenames) to never target.
+    pub exclude: Vec<String>,
     /// The Item Mall buyer.
     pub mall: crate::mall::MallSettings,
     /// pet.attack: orders for the attack pet (pet_attack.rs).
@@ -119,6 +123,8 @@ impl Default for Profile {
             recall: None,
             center_level: true,
             travel: true,
+            skip_pillars: false,
+            exclude: vec![],
             mall: Default::default(),
             pet_attack: Default::default(),
             storage_on: false,
@@ -207,6 +213,15 @@ pub fn load(character: &str) -> Profile {
         p.recall = Some(Pos { region: r as u16, x: x as f32, y: num(&rc["y"]).unwrap_or(0.0) as f32, z: z as f32 });
     }
     p.travel = h["travel"].as_bool() != Some(false);
+    p.skip_pillars = h["skipPillars"].as_bool().unwrap_or(false);
+    p.exclude = h["exclude"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase()
+        .split([',', ';', '\n'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     p.mall = crate::mall::MallSettings::from_profile(pr);
     p.pet_attack = crate::pet_attack::PetAttackSettings::from_profile(pr);
     p.storage_on = pr["goldStorage"]["on"].as_bool().unwrap_or(false);

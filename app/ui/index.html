@@ -1033,6 +1033,8 @@ function fields(v) {
       ["int", "hunt.radius", "hunt.radius", "Hunt radius (game units)", { min: 50, max: 2000 }],
       ["select", "hunt.onDeath", "hunt.onDeath", "On death", { options: [["revive", "Revive in town"], ["wait", "Wait for a resurrection"], ["stop", "Stop"]] }],
       ["bool", "hunt.travel", "hunt.travel", "Use teleporters and ferries"],
+      ["bool", "hunt.skipPillars", "hunt.skipPillars", "Skip trap and dimension pillars"],
+      ["text", "hunt.exclude", "hunt.exclude", "Never attack (names, comma separated)", { max: 512 }],
       ...Object.keys(CLASS_NAMES).map(c => ["bool", `hunt.classes.${c}`, `hunt.classes.${c}`, `Attack ${CLASS_NAMES[c]} monsters`])]],
     ["Potions", [
       ["bool", "potion.enabled", "potion.enabled", "Use potions"],

@@ -87,7 +87,7 @@ fn offer_list(owner: u32, rows: &[(Option<u8>, u8, u32, u16)]) -> Vec<u8> {
 }
 
 fn player(name: &str, pos: Pos) -> Entity {
-    Entity { ref_id: 1907, kind: Kind::Player, pos, name: Some(name.into()), hp: Some(1000), dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1907, kind: Kind::Player, pos, name: Some(name.into()), hp: Some(1000), dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn world(name: &str, gid: u32, at: Pos, gold: u64) -> World {
@@ -451,7 +451,7 @@ fn another_round(bot: &mut Bot, w: &mut World, r: &RefView, t: &mut Instant) -> 
 /// Hotan's warehouse NPC (towns.json) in the depositor's world: `run` serves it.
 fn with_warehouse(w: &mut World) {
     let pos = Pos { region: 23687, x: 1134.28, y: 243.75, z: 610.79 };
-    w.ents.insert(900_001, Entity { ref_id: 2083, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(900_001, Entity { ref_id: 2083, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
 }
 
 fn gold_puts(sent: &[Frame]) -> Vec<u32> {
@@ -1277,7 +1277,7 @@ impl Keep {
         let name = self.w.me.name.clone();
         self.bot.pin_gold_settings(GoldSettings { storage: name, trigger: 2_000_000, keep: 1_000_000, allow: vec![], items: true, keep_free });
         let pos = Pos { region: 23687, x: 1134.28, y: 243.75, z: 610.79 };
-        self.w.ents.insert(WAREHOUSE_GID, Entity { ref_id: 2083, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+        self.w.ents.insert(WAREHOUSE_GID, Entity { ref_id: 2083, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     }
     /// Every bag slot taken (ELIXIR) but `free`: a potion it does not restock at 13, a bound token
     /// at 14, two stacks of return scrolls at 15 and 16.

@@ -447,6 +447,8 @@ pub fn view(record: &Value, skill_name: &dyn Fn(u32) -> Option<String>) -> Value
             "onDeath": s("hunt.onDeath", "stop"),
             "classes": classes,
             "travel": b("hunt.travel", true),
+            "skipPillars": b("hunt.skipPillars", false),
+            "exclude": s("hunt.exclude", ""),
         },
         "potion": {
             "enabled": b("potion.enabled", true),

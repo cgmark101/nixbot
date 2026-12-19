@@ -47,7 +47,7 @@ fn refs() -> RefView {
 }
 
 fn drop(ref_id: u32, x: f32) -> Entity {
-    Entity { ref_id, kind: Kind::Item, pos: at(x), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id, kind: Kind::Item, pos: at(x), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn pickup(kinds: &[&str]) -> Pickup {

@@ -121,7 +121,7 @@ fn refs() -> RefView {
     r.local.items.insert(FILLER, item(0x0E6C, "Bolt", "ITEM_ETC_AMMO_BOLT_01", 1000));
     r.local.items.insert(CURE, item(0x096C, "Universal pill", "ITEM_ETC_CURE_ALL_01", 1000));
     r.local.items.insert(CURE_59, item(0x116C, "Special pill", "ITEM_ETC_CURE_RANDOM_01", 1000));
-    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), level: 1 });
+    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), codename: "".into(), level: 1 });
     r
 }
 
@@ -144,7 +144,7 @@ fn world() -> World {
     w.bag.insert(41, Slot { ref_id: HP_XL, qty: 300, ..Default::default() });
     for role in ["smith", "storage", "vendor", "armor", "accessory"] {
         let (gid, r, pos) = npc_at(role);
-        w.ents.insert(gid, Entity { ref_id: r, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+        w.ents.insert(gid, Entity { ref_id: r, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     }
     w
 }
@@ -468,7 +468,7 @@ impl Sim {
         self.w.pets.insert(PET, Pet { ref_id: PET_REF, band: 4, hp: 500, capacity, bag, dead: false, command_mode: None });
         self.w.ents.insert(
             PET,
-            Entity { ref_id: PET_REF, kind: Kind::Cos, pos: self.w.me.pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: Some(ME) },
+            Entity { ref_id: PET_REF, kind: Kind::Cos, pos: self.w.me.pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: Some(ME) },
         );
     }
 
@@ -1487,7 +1487,7 @@ fn a_reset_into_another_town_goes_on_there() {
     let at = |x: f32, z: f32| Pos { region: 23687, x, y: 243.0, z };
     sim.w.me.pos = at(1138.0, 153.0);
     sim.w.combat.resets += 1;
-    sim.w.ents.insert(HOTAN_VENDOR, Entity { ref_id: 2074, kind: Kind::Npc, pos: at(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    sim.w.ents.insert(HOTAN_VENDOR, Entity { ref_id: 2074, kind: Kind::Npc, pos: at(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     sim.caps.insert(HOTAN_VENDOR, 1);
     sim.sells(HOTAN_VENDOR, &[(0, 3, HP_XL, 100, 1000, 1000, 0x08EC)]);
     sim.legs = Legs::Jump;
@@ -1874,7 +1874,7 @@ fn what_was_given_up_in_one_town_is_tried_in_the_next() {
     let at = |x: f32, z: f32| Pos { region: 23687, x, y: 243.0, z };
     sim.w.me.pos = at(1138.0, 153.0);
     sim.w.combat.resets += 1;
-    sim.w.ents.insert(HOTAN_VENDOR, Entity { ref_id: 2074, kind: Kind::Npc, pos: at(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    sim.w.ents.insert(HOTAN_VENDOR, Entity { ref_id: 2074, kind: Kind::Npc, pos: at(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     sim.caps.insert(HOTAN_VENDOR, 1);
     sim.sells(HOTAN_VENDOR, &[(0, 3, HP_XL, 100, 1000, 1000, 0x08EC)]);
     assert_eq!(sim.run(200), Some(VisitEnd::Leave { poor: false }), "{:?}", sim.log);

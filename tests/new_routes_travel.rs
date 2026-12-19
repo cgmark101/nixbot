@@ -31,7 +31,7 @@ fn rides(parts: &[Part]) -> Vec<(u32, u32, u64)> {
 }
 
 fn entity(ref_id: u32, kind: Kind, pos: Pos) -> Entity {
-    Entity { ref_id, kind, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id, kind, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 /// Every teleporter of the table in view (gid 1000 + its id).

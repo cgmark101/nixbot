@@ -123,6 +123,8 @@ fn rule(parts: &[&str]) -> Option<Kind> {
         ["hunt", "radius"] => Whole(50, 2000),
         ["hunt", "classes", c] if CLASSES.contains(c) => Switch,
         ["hunt", "onDeath"] => OneOf(&["stop", "wait", "revive"]),
+        ["hunt", "skipPillars"] => Switch,
+        ["hunt", "exclude"] => Text(512),
         ["potion", "enabled" | "speedScroll"] => Switch,
         ["potion", k, "on"] if restock(k) => Switch,
         ["potion", "hp" | "mp", "pct"] => Whole(5, 95),

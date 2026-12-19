@@ -27,7 +27,7 @@ fn item(tf: u32, name: &str, codename: &str) -> ItemRef {
 
 fn refs() -> RefView {
     let mut r = RefView::new(refs::empty());
-    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), level: 1 });
+    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), codename: "".into(), level: 1 });
     r.local.items.insert(SWORD, item(0x2C | (1 << 7), "Blade", "ITEM_CH_SWORD_08"));
     r.local.items.insert(MOON, item(0x2C | (1 << 7), "Moon Blade", "ITEM_CH_SWORD_08_B_RARE"));
     r.local.items.insert(GOLD, item(0x60 | 0x280 | 0xC, "Gold", "ITEM_ETC_GOLD_01"));
@@ -41,7 +41,7 @@ fn at(x: f32) -> Pos {
 }
 
 fn ground(ref_id: u32, x: f32) -> Entity {
-    Entity { ref_id, kind: Kind::Item, pos: at(x), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id, kind: Kind::Item, pos: at(x), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 /// 0x3158 for a band-4 pickup pet (as tests/loot.rs builds it).

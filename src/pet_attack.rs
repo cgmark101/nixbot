@@ -200,7 +200,7 @@ mod tests {
     }
 
     fn ent(kind: Kind, x: f32, ref_id: u32, owner: Option<u32>) -> Entity {
-        Entity { ref_id, kind, pos: at(x), name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: owner }
+        Entity { ref_id, kind, pos: at(x), name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: owner }
     }
 
     /// A hunting bot with an attack pet and a target, whose pet order would go out.

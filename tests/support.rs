@@ -37,6 +37,7 @@ fn player(name: &str, x: f32) -> Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,
@@ -478,7 +479,7 @@ fn player_row(gid: u32, name: &str, skills: &[(u32, u32)]) -> Vec<u8> {
 #[test]
 fn a_players_spawn_row_carries_the_buffs_it_wears() {
     let (mut w, mut refs, _) = buff_setup(&[]);
-    refs.local.objs.insert(PLAYER_REF, ObjRef { kind: "player".into(), tid_word: 0, name: "player".into(), level: 1 });
+    refs.local.objs.insert(PLAYER_REF, ObjRef { kind: "player".into(), tid_word: 0, name: "player".into(), codename: "".into(), level: 1 });
     refs.local.skills.get_mut(&BLESS).unwrap().token = true;
     w.ents.clear();
     w.apply(0x30D7, &player_row(ALLY, "quietbrook", &[(BLESS, 55)]), &refs);

@@ -17,6 +17,8 @@ pub struct ObjRef {
     pub kind: Box<str>,
     pub tid_word: u32,
     pub name: Box<str>,
+    /// REF_... / MOB_... / NPC_... codename when sent in `refObjSnapshot`.
+    pub codename: Box<str>,
     pub level: u16,
 }
 
@@ -199,6 +201,7 @@ fn rows<'a>(key: &str, rows: &'a [Value], mut out: impl FnMut(Row<'a>)) {
                         kind: s(r, "kind"),
                         tid_word: r.get("tidWord").and_then(Value::as_u64).unwrap_or(0) as u32,
                         name: s(r, "name"),
+                        codename: r.get("codename").or_else(|| r.get("codeName")).and_then(Value::as_str).unwrap_or("").into(),
                         level: r.get("level").and_then(Value::as_u64).unwrap_or(0) as u16,
                     },
                 ));
