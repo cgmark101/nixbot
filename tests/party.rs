@@ -44,6 +44,7 @@ fn player(name: &str, x: f32, dead: bool) -> Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,
@@ -223,10 +224,14 @@ fn the_leader_accepts_an_applicant_once() {
     let t0 = Instant::now();
     assert_eq!(p.tick(&w, &r, &set, t0), Some(party::answer(7, 8, 1)));
     assert_eq!(p.tick(&w, &r, &set, t0 + Duration::from_secs(2)), None, "one answer per application");
-    // An accept list that leaves the applicant out: no answer.
+    // The same player applying again (same a, b) is answered again.
+    w.apply(0x75BF, &app, &r);
+    assert_eq!(p.tick(&w, &r, &set, t0 + Duration::from_secs(3)), Some(party::answer(7, 8, 1)));
+    // An accept list that leaves the applicant out: declined once right away.
     let mut p = Party::default();
     let picky = PartySettings { accept_names: vec!["pebblemint".into()], ..set };
-    assert_eq!(p.tick(&w, &r, &picky, t0), None);
+    assert_eq!(p.tick(&w, &r, &picky, t0), Some(party::answer(7, 8, 0)));
+    assert_eq!(p.tick(&w, &r, &picky, t0 + Duration::from_secs(2)), None);
 }
 
 #[test]

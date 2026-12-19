@@ -38,7 +38,7 @@ fn setup() -> (World, RefView, Bot) {
     w.me.pos = Pos { region: 26521, x: 900.0, y: -105.0, z: 200.0 };
     w.equipment_slots = 13;
     w.inventory_slots = 45;
-    w.ents.insert(GATE, Entity { ref_id: 2095, kind: Kind::Npc, pos: donwhang_gate(), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(GATE, Entity { ref_id: 2095, kind: Kind::Npc, pos: donwhang_gate(), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     let mut p = Profile::default();
     p.center = Some(w.me.pos);
     p.hp_pct = None;

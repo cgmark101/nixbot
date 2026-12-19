@@ -23,7 +23,7 @@ fn item(tf: u32, name: &str, codename: &str) -> ItemRef {
 
 fn refs() -> RefView {
     let mut r = RefView::new(refs::empty());
-    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), level: 1 });
+    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), codename: "".into(), level: 1 });
     r.local.items.insert(SWORD, item(0x2C | (1 << 7), "Blade", "ITEM_CH_SWORD_08_A_RARE"));
     r.local.items.insert(GOLD, item(0x60 | 0x280 | 0xC, "Gold", "ITEM_ETC_GOLD_01"));
     r.local.items.insert(POTION, item(0x08EC, "HP potion", "ITEM_ETC_HP_POTION_05"));
@@ -41,6 +41,7 @@ fn ground(ref_id: u32, x: f32) -> Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,

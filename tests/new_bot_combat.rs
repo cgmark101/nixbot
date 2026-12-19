@@ -36,13 +36,13 @@ fn at(x: f32) -> Pos {
 }
 
 fn monster(x: f32) -> Entity {
-    Entity { ref_id: 1933, kind: Kind::Monster, pos: at(x), name: None, hp: Some(54), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1933, kind: Kind::Monster, pos: at(x), name: None, hp: Some(54), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn setup() -> (World, RefView, Profile) {
     temp_data();
     let mut r = RefView::new(refs::empty());
-    r.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), level: 10 });
+    r.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), codename: "".into(), level: 10 });
     r.local.skills.insert(STRIKE, SkillRef { group: 527, level: 3, name: "Strike".into(), target_required: true, action_ms: 500, mp: 10, ..Default::default() });
     r.local.skills.insert(NUKE, SkillRef { group: 528, level: 1, name: "Nuke".into(), target_required: true, action_ms: 500, mp: 10, ..Default::default() });
     r.local.skills.insert(BUFF, SkillRef { group: 672, level: 1, name: "Guard".into(), duration_ms: 60_000, mp: 5, ..Default::default() });
@@ -1068,4 +1068,117 @@ fn the_imbue_and_the_basic_attack_count_for_the_cast_gap() {
     assert_eq!(bot.tick(&w, &r, None, t0), vec![cmd::select(A), cmd::attack(A)]);
     assert!(bot.tick(&w, &r, None, t0 + Duration::from_millis(500)).is_empty());
     assert_eq!(bot.tick(&w, &r, None, t0 + Duration::from_millis(1000)), vec![cmd::skill(STRIKE, Some(A))]);
+}
+
+// ── pillars and monster exclude ─────────────────────────────────────────────
+
+fn spawn_monster_bytes(ref_id: u32, gid: u32, pos: Pos, walk_speed: f32, run_speed: f32) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend_from_slice(&ref_id.to_le_bytes());
+    p.extend_from_slice(&gid.to_le_bytes());
+    p.extend_from_slice(&pos.region.to_le_bytes());
+    p.extend_from_slice(&pos.x.to_le_bytes());
+    p.extend_from_slice(&pos.y.to_le_bytes());
+    p.extend_from_slice(&pos.z.to_le_bytes());
+    p.extend_from_slice(&0u16.to_le_bytes()); // heading
+    p.extend_from_slice(&[0u8; 5]); // not moving
+    p.extend_from_slice(&[1, 0, 0]); // alive, motion, action
+    p.extend_from_slice(&walk_speed.to_le_bytes());
+    p.extend_from_slice(&run_speed.to_le_bytes());
+    p.extend_from_slice(&0f32.to_le_bytes()); // berserk speed
+    p.push(0); // skills count
+    p.push(0); // mask
+    p.push(0); // monster grade
+    p
+}
+
+#[test]
+fn skip_pillars_ignores_immobile_and_pillar_or_trap_mobs_when_enabled() {
+    let (mut w, mut r, mut p) = setup();
+    let immobile_ref = 9001;
+    let god_pillar_ref = 9002;
+    let trap_ref = 9003;
+    let named_pillar_ref = 9004;
+    let stone_ghost_ref = 9005;
+    let tomb_general_ref = 9006;
+
+    r.add_entry(&serde_json::json!({
+        "refObjSnapshot": [
+            { "refObjId": immobile_ref, "kind": "monster", "tidWord": 198, "name": "Tomb Statue", "codename": "MOB_QT_STATUE", "level": 90 },
+            { "refObjId": god_pillar_ref, "kind": "monster", "tidWord": 198, "name": "Dimensional Gate", "codename": "MOB_GOD_PILLAR_TOGUI_35_50", "level": 40 },
+            { "refObjId": trap_ref, "kind": "monster", "tidWord": 198, "name": "Goon", "codename": "MOB_TQ_TRAP_01", "level": 95 },
+            { "refObjId": named_pillar_ref, "kind": "monster", "tidWord": 198, "name": "Dimension Pillar", "codename": "MOB_EVENT_OBJ", "level": 90 },
+            { "refObjId": stone_ghost_ref, "kind": "monster", "tidWord": 198, "name": "Stone Ghost", "codename": "MOB_CH_STONEGHOST", "level": 18 },
+            { "refObjId": tomb_general_ref, "kind": "monster", "tidWord": 198, "name": "Tomb General", "codename": "MOB_TQ_GENERAL", "level": 96 }
+        ]
+    }));
+
+    let (_, imm_ent) = nix_native::world::spawn_row(&spawn_monster_bytes(immobile_ref, 400_010, at(1010.0), 0.0, 0.0), false, &r).unwrap().unwrap();
+    assert!(imm_ent.immobile);
+    let (_, mob_ent) = nix_native::world::spawn_row(&spawn_monster_bytes(stone_ghost_ref, 400_011, at(1080.0), 16.0, 50.0), false, &r).unwrap().unwrap();
+    assert!(!mob_ent.immobile);
+
+    w.ents.clear();
+    w.ents.insert(400_010, imm_ent);
+    w.ents.insert(400_012, Entity { ref_id: god_pillar_ref, ..monster(1015.0) });
+    w.ents.insert(400_013, Entity { ref_id: trap_ref, ..monster(1020.0) });
+    w.ents.insert(400_014, Entity { ref_id: named_pillar_ref, ..monster(1025.0) });
+    w.ents.insert(400_015, Entity { ref_id: tomb_general_ref, ..monster(1090.0) });
+    w.ents.insert(400_011, mob_ent);
+
+    // Default (skip_pillars = false): targets the nearest pillar.
+    assert!(!p.skip_pillars);
+    assert_eq!(first_target(&w, &r, &p), Some(400_010));
+
+    // Enabled: skips all four pillar/trap entities, while keeping real monsters ("Stone Ghost", "Tomb General").
+    p.skip_pillars = true;
+    assert_eq!(first_target(&w, &r, &p), Some(400_011));
+    w.ents.remove(&400_011);
+    assert_eq!(first_target(&w, &r, &p), Some(400_015));
+
+    // Also skips pillars in nearest_attacker if one triggers a hit, while retaliating against normal attackers.
+    let t0 = Instant::now();
+    w.combat.attackers.insert(400_010, t0);
+    w.combat.attackers.insert(400_015, t0);
+    assert_eq!(first_target(&w, &r, &p), Some(400_015));
+    w.ents.remove(&400_015);
+    assert_eq!(first_target(&w, &r, &p), None);
+}
+
+#[test]
+fn hunt_exclude_filters_by_name_or_codename_and_loads_from_profile() {
+    let (mut w, mut r, mut p) = setup();
+    r.local.objs.insert(9010, ObjRef { kind: "monster".into(), tid_word: 198, name: "Goon".into(), codename: "MOB_TQ_GON".into(), level: 90 });
+    r.local.objs.insert(9011, ObjRef { kind: "monster".into(), tid_word: 198, name: "Kam".into(), codename: "MOB_TQ_GAM".into(), level: 90 });
+    w.ents.insert(400_010, Entity { ref_id: 9010, ..monster(1010.0) });
+    w.ents.insert(400_011, Entity { ref_id: 9011, ..monster(1020.0) });
+
+    p.exclude = vec!["goon".into(), "mob_tq_gam".into()];
+    assert_eq!(first_target(&w, &r, &p), Some(A));
+
+    // Profile loading round-trip for hunt.skipPillars and hunt.exclude.
+    let _dir = test_data::own("profile-hunt-exclude");
+    let path = nix_native::profile::path_for("TombTest").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "character": "TombTest",
+            "profile": {
+                "hunt": {
+                    "skipPillars": true,
+                    "exclude": " Goon , Kam ; MOB_GOD_PILLAR "
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let loaded = nix_native::profile::load("TombTest");
+    assert!(loaded.skip_pillars);
+    assert_eq!(loaded.exclude, vec!["goon", "kam", "mob_god_pillar"]);
+
+    let defaults = nix_native::profile::load("NoSuchChar");
+    assert!(!defaults.skip_pillars);
+    assert!(defaults.exclude.is_empty());
 }

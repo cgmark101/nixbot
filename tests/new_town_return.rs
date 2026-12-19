@@ -31,7 +31,7 @@ fn refs() -> RefView {
     r.local.items.insert(LOOT, item(0x2C | (6 << 7) | (3 << 11), "Loot"));
     r.local.items.insert(JUNK, item(0x6C | (13 << 7), "Junk"));
     r.local.items.insert(SWORD, item(0x2C | (6 << 7) | (2 << 11), "Sword"));
-    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), level: 1 });
+    r.local.objs.insert(PET_REF, ObjRef { kind: "cos".into(), tid_word: 0x1C6 | (4 << 11), name: "Grab pet".into(), codename: "".into(), level: 1 });
     r
 }
 
@@ -61,7 +61,7 @@ fn fill_bag(w: &mut World) {
 fn pet(w: &mut World, items: &[u32]) {
     let bag = items.iter().enumerate().map(|(k, r)| (k as u8, Slot { ref_id: *r, qty: 1, ..Default::default() })).collect();
     w.pets.insert(PET, Pet { ref_id: PET_REF, band: 4, hp: 500, capacity: items.len() as u8, bag, dead: false, command_mode: None });
-    w.ents.insert(PET, Entity { ref_id: PET_REF, kind: Kind::Cos, pos: w.me.pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: Some(ME) });
+    w.ents.insert(PET, Entity { ref_id: PET_REF, kind: Kind::Cos, pos: w.me.pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: Some(ME) });
 }
 
 /// Rules: the pet's loot sells by an item rule (so no loot rule is asked); the junk is kept.

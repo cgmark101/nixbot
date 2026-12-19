@@ -1033,6 +1033,8 @@ function fields(v) {
       ["int", "hunt.radius", "hunt.radius", "Hunt radius (game units)", { min: 50, max: 2000 }],
       ["select", "hunt.onDeath", "hunt.onDeath", "On death", { options: [["revive", "Revive in town"], ["wait", "Wait for a resurrection"], ["stop", "Stop"]] }],
       ["bool", "hunt.travel", "hunt.travel", "Use teleporters and ferries"],
+      ["bool", "hunt.skipPillars", "hunt.skipPillars", "Skip trap and dimension pillars"],
+      ["text", "hunt.exclude", "hunt.exclude", "Never attack (names, comma separated)", { max: 512 }],
       ...Object.keys(CLASS_NAMES).map(c => ["bool", `hunt.classes.${c}`, `hunt.classes.${c}`, `Attack ${CLASS_NAMES[c]} monsters`])]],
     ["Potions", [
       ["bool", "potion.enabled", "potion.enabled", "Use potions"],
@@ -1060,7 +1062,7 @@ function fields(v) {
       ["bool", "party.joinMain", "party.joinMain", "Join the main's party"], ["text", "party.mainName", "party.mainName", "Main (leader) name", { max: 32 }],
       ["bool", "party.autoRecruit", "party.autoRecruit", "Lead: list the party on the board"], ["bool", "party.autoAcceptMatching", "party.autoAcceptMatching", "Lead: accept applicants"],
       ["text", "party.title", "party.title", "Listing title", { max: 50 }],
-      ["int", "party.min", "party.min", "Level from", { min: 1, max: 90 }], ["int", "party.max", "party.max", "Level to", { min: 1, max: 90 }],
+      ["int", "party.min", "party.min", "Level from", { min: 1, max: 100 }], ["int", "party.max", "party.max", "Level to", { min: 1, max: 100 }],
       ["select", "party.purpose", "party.purpose", "Purpose", { options: [[0, "Hunting"], [1, "Quest"], [2, "Trade"], [3, "Thief"]], number: true }],
       ["text", "party.acceptNames", "party.acceptNames", "Accept only (names, comma separated)", { max: 512 }],
       ["bool", "party.expShare", "party.expShare", "EXP share"], ["bool", "party.itemShare", "party.itemShare", "Item share"],

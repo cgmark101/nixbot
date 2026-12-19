@@ -112,7 +112,7 @@ fn a_party_member_near_is_waited_for_first_then_the_scroll() {
         info.extend_from_slice(m);
     }
     w.apply(0x35D6, &info, &r);
-    w.ents.insert(HEALER, Entity { ref_id: 1907, kind: Kind::Player, pos: w.me.pos, name: Some("hollowfern".into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(HEALER, Entity { ref_id: 1907, kind: Kind::Player, pos: w.me.pos, name: Some("hollowfern".into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     assert!(nix_native::party::Party::helper_near(&w));
     let t0 = Instant::now();
     bot.tick(&w, &r, None, t0);

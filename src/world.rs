@@ -58,6 +58,9 @@ pub struct Entity {
     pub aux: u8,
     /// Spawn attack flags; bit 16 = attackable.
     pub attack_flags: u32,
+    /// Non-moving monster (`walkSpeed <= 0` and `runSpeed <= 0` in the spawn row): identifies stationary
+    /// trap, dimension and tomb pillars.
+    pub immobile: bool,
     pub gold: u32,
     /// Ground item owner (the owner's gid, as the client compares it), if any.
     pub owner: Option<u32>,
@@ -1548,7 +1551,7 @@ fn spawn_row_buffs(p: &[u8], single: bool, refs: &RefView) -> Result<Option<(u32
         return Ok(None); // dynamic object (skill object)
     }
     let obj = refs.obj(ref_id);
-    let new = |kind, pos| Entity { ref_id, kind, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None };
+    let new = |kind, pos| Entity { ref_id, kind, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None };
     if let Some(o) = obj {
         if &*o.kind == "teleport" {
             let gid = r.u32()?;
@@ -1585,8 +1588,8 @@ fn spawn_row_buffs(p: &[u8], single: bool, refs: &RefView) -> Result<Option<(u32
     let life = r.u8()?;
     r.u8()?;
     r.u8()?;
-    r.f32()?;
-    r.f32()?;
+    let walk_speed = r.f32()?;
+    let run_speed = r.f32()?;
     r.f32()?;
     // Monsters, NPCs and the like: their effects are not followed.
     spawn_skills(&mut r, refs)?;
@@ -1647,6 +1650,7 @@ fn spawn_row_buffs(p: &[u8], single: bool, refs: &RefView) -> Result<Option<(u32
     e.rarity = rarity;
     e.aux = aux;
     e.attack_flags = attack_flags;
+    e.immobile = kind == Kind::Monster && walk_speed <= 0.0 && run_speed <= 0.0;
     e.owner_gid = owner_gid;
     Ok(Some((gid, e, vec![])))
 }
@@ -1672,7 +1676,7 @@ fn ground_item(r: &mut Rd, ref_id: u32, tf: u32, single: bool) -> Result<(u32, E
         }
     }
     r.done()?;
-    Ok((gid, Entity { ref_id, kind: Kind::Item, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold, owner, owner_gid: None }))
+    Ok((gid, Entity { ref_id, kind: Kind::Item, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold, owner, owner_gid: None }))
 }
 
 fn equipment_band(t: u32) -> bool {
@@ -1769,5 +1773,5 @@ fn player_row(r: &mut Rd, ref_id: u32, single: bool, refs: &RefView) -> Result<(
         r.u8()?;
     }
     r.done()?;
-    Ok((gid, Entity { ref_id, kind: Kind::Player, pos, name: Some(name.into()), hp: None, dead: life == 2, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }, buffs))
+    Ok((gid, Entity { ref_id, kind: Kind::Player, pos, name: Some(name.into()), hp: None, dead: life == 2, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }, buffs))
 }

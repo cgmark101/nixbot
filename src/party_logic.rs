@@ -10,6 +10,9 @@ use crate::{
     world::{Kind, World},
 };
 
+/// Highest level a party listing may ask for. The game server accepts up to 100 (it refused anything above 90 before).
+pub const PARTY_LEVEL_MAX: u8 = 100;
+
 /// A party wrong without a break for this long is left (writer's choice in 8-15 s: member list and
 /// leader come in several packets and change during a reconnect; a leader back within a few seconds
 /// keeps the members).
@@ -24,6 +27,9 @@ pub const BOARD_REST: Duration = Duration::from_secs(20);
 pub const APPLY_GAP: Duration = Duration::from_secs(20);
 /// Between two listing attempts (own).
 pub const REGISTER_GAP: Duration = Duration::from_secs(30);
+/// Backoff after a `0xB6FF` listing refusal: doubles from 60 s up to 10 min (60, 120, 240, 480, 600 s).
+pub const REGISTER_REFUSAL_FIRST: Duration = Duration::from_secs(60);
+pub const REGISTER_REFUSAL_MAX: Duration = Duration::from_secs(600);
 /// An accepted invitation with no party after this: the board again (writer's choice in 3-10 s; the
 /// join answer comes within a second or two, five leaves room for a slow link).
 pub const INVITE_WAIT: Duration = Duration::from_secs(5);
@@ -110,9 +116,9 @@ pub struct Membership {
     applied_at: Option<Instant>,
     /// In the main's party at the last step.
     in_main: bool,
-    /// The last answer of any kind (consent or application), and the application answered.
+    /// The last answer of any kind (consent or application), and the application answered (`Matching::request_seq`).
     answered_at: Option<Instant>,
-    answered: Option<(u32, u32)>,
+    answered_seq: Option<u32>,
     /// The invitation consented to (`Social::invitation_seq`) and until when its party is waited for.
     invitation_seq: u32,
     invite_until: Option<Instant>,
@@ -121,6 +127,12 @@ pub struct Membership {
     /// What our listing says (purpose, levels, title), as last sent: a leveling group's range moves
     /// with its members, and a listing left at its first range turns leveled members away.
     listed: Option<(u8, u8, u8, String)>,
+    listed_options: Option<u8>,
+    /// `0xB6FF` listing refusals seen (`Matching::register_refusal_seq`), consecutive failures, and backoff.
+    refusal_seq: u32,
+    register_fails: u32,
+    register_retry_at: Option<Instant>,
+    refusal_note: Option<String>,
     /// The application result (`Matching::result`) when our last application went out, while its
     /// answer is awaited: a change to "joined" is a join.
     result_before: Option<Option<(u8, u8)>>,
@@ -131,6 +143,9 @@ impl Membership {
     pub fn start_over(&mut self) {
         self.fresh_board();
         self.invite_until = None;
+        self.register_fails = 0;
+        self.register_retry_at = None;
+        self.refusal_note = None;
     }
 
     /// The board is read anew from the first page, at once; earlier applications hold nothing back.
@@ -291,7 +306,10 @@ impl Membership {
             // What the board last showed.
             if let Some(l) = m.rows.iter().find(|l| same(&l.leader, main)) {
                 if let Some(why) = Self::in_the_way(v, l) {
+                    // Rest before re-reading the board (a full seat may open or the leader may widen the range).
+                    self.board.next = 1;
                     self.board.blocked = Some(l.id);
+                    self.board.rest_until = Some(now + BOARD_REST);
                     *message = format!("{why}; not applying");
                     return None;
                 }
@@ -314,16 +332,11 @@ impl Membership {
             }
         }
         if let Some(id) = self.board.blocked {
-            match m.rows.iter().find(|l| l.id == id) {
-                Some(l) => match Self::in_the_way(v, l) {
-                    Some(why) => {
-                        *message = format!("{why}; not applying");
-                        return None;
-                    }
-                    // A level gained opens it: a page first, for its present number.
-                    None => self.board.blocked = None,
-                },
-                None => self.board.blocked = None,
+            let still_blocked = m.rows.iter().find(|l| l.id == id).is_some_and(|l| Self::in_the_way(v, l).is_some());
+            if !still_blocked {
+                // A level gained or the listing deleted opens it at once: a page first, for its present number.
+                self.board.blocked = None;
+                self.board.rest_until = None;
             }
         }
         if let Some(until) = self.board.rest_until {
@@ -331,6 +344,7 @@ impl Membership {
                 return None;
             }
             self.board.rest_until = None;
+            self.board.blocked = None;
         }
         let page = if self.board.next == 0 {
             *message = format!("looking for {main}'s listing on the party board");
@@ -372,8 +386,9 @@ impl Membership {
 
         // Applications, whether or not our listing is known here.
         let mut waiting = false;
-        if let Some(app) = &w.matching.request {
-            if self.answered != Some((app.a, app.b)) {
+        match &w.matching.request {
+            None => self.answered_seq = None,
+            Some(app) if self.answered_seq != Some(w.matching.request_seq) => {
                 let expired = now >= app.expires;
                 let listed = set.accept_names.is_empty() || set.accept_names.iter().any(|n| same(n, &app.name));
                 if !may_lead {
@@ -384,19 +399,24 @@ impl Membership {
                     waiting = true;
                 } else if expired {
                     if may_answer(self.answered_at, now) {
-                        self.answered = Some((app.a, app.b));
+                        self.answered_seq = Some(w.matching.request_seq);
                         self.answered_at = Some(now);
                         *message = format!("no reply to {}'s application (expired)", app.name);
                         return Some(party::answer(app.a, app.b, 2));
                     }
                     waiting = true;
                 } else if !listed {
-                    // Left for the player; while it waits it holds a listing back, as any application does.
-                    notes.push(format!("{} applied, not on the accept list; left for the player", app.name));
+                    // Decline unlisted players right away so the server's pending request slot clears for listed players.
+                    if may_answer(self.answered_at, now) {
+                        self.answered_seq = Some(w.matching.request_seq);
+                        self.answered_at = Some(now);
+                        *message = format!("declining {} (not on the accept list)", app.name);
+                        return Some(party::answer(app.a, app.b, 0));
+                    }
                     waiting = true;
                 } else {
                     if may_answer(self.answered_at, now) {
-                        self.answered = Some((app.a, app.b));
+                        self.answered_seq = Some(w.matching.request_seq);
                         self.answered_at = Some(now);
                         *message = format!("accepting {} into the party", app.name);
                         return Some(party::answer(app.a, app.b, 1));
@@ -404,6 +424,7 @@ impl Membership {
                     waiting = true;
                 }
             }
+            Some(_) => {}
         }
 
         if !set.auto_recruit {
@@ -412,19 +433,42 @@ impl Membership {
             return None;
         }
         if let Some(id) = w.matching.own {
+            self.refusal_seq = w.matching.register_refusal_seq;
+            self.register_fails = 0;
+            self.register_retry_at = None;
+            self.refusal_note = None;
             let want = (set.purpose, set.min, set.max, set.title.clone());
-            let valid = set.min >= 1 && set.max <= 90 && set.min <= set.max && (1..=50).contains(&set.title.encode_utf16().count());
+            let valid = set.min >= 1 && set.max <= PARTY_LEVEL_MAX && set.min <= set.max && (1..=50).contains(&set.title.encode_utf16().count());
             let waited = self.registered_at.is_none_or(|t| now.saturating_duration_since(t) >= REGISTER_GAP);
             if valid && waited && self.listed.as_ref().is_some_and(|l| *l != want) {
                 self.registered_at = Some(now);
                 notes.push(format!("updating the listing to levels {}-{}", set.min, set.max));
                 *message = notes.join("; ");
                 self.listed = Some(want);
+                self.listed_options = Some(options);
                 return Some(party::modify(id, options, set.purpose, set.min, set.max, &set.title));
             }
             notes.push(format!("listed ({id})"));
             *message = notes.join("; ");
             return None;
+        }
+        if w.matching.register_refusal_seq != self.refusal_seq {
+            self.refusal_seq = w.matching.register_refusal_seq;
+            if let Some(code) = w.matching.register_refusal {
+                self.register_fails = self.register_fails.saturating_add(1);
+                let wait = REGISTER_REFUSAL_FIRST.saturating_mul(1u32 << (self.register_fails - 1).min(16)).min(REGISTER_REFUSAL_MAX);
+                self.register_retry_at = Some(now + wait);
+                self.refusal_note = Some(format!("listing refused (code {code:#04x}); trying again in {} s", wait.as_secs()));
+            }
+        }
+        let want_listed = (set.purpose, set.min, set.max, set.title.as_str());
+        let settings_changed = self.listed.as_ref().is_some_and(|(p, lo, hi, t)| (*p, *lo, *hi, t.as_str()) != want_listed)
+            || self.listed_options.is_some_and(|o| o != options);
+        if self.register_retry_at.is_some() && settings_changed {
+            self.register_fails = 0;
+            self.register_retry_at = None;
+            self.refusal_note = None;
+            self.registered_at = None;
         }
         let title_units = set.title.encode_utf16().count();
         let level = w.me.level;
@@ -441,12 +485,18 @@ impl Membership {
             Some("the title is empty".to_string())
         } else if title_units > 50 {
             Some("the title is over 50 characters".to_string())
-        } else if set.min < 1 || set.max > 90 || set.min > set.max {
+        } else if set.min < 1 || set.max > PARTY_LEVEL_MAX || set.min > set.max {
             Some(format!("levels {}-{} are not valid", set.min, set.max))
         } else if options > 7 {
             Some(format!("options {options} are not valid"))
         } else if !purpose_fits(job, set.purpose) {
             Some(format!("purpose {} does not fit the job ({})", set.purpose, ["none", "trader", "thief", "hunter"][job as usize]))
+        } else if self.register_retry_at.is_some_and(|t| now < t) {
+            if let Some(note) = &self.refusal_note {
+                notes.push(note.clone());
+                *message = notes.join("; ");
+            }
+            return None;
         } else if self.registered_at.is_some_and(|t| now.saturating_duration_since(t) < REGISTER_GAP) {
             // Waiting for the answer: the line set when the listing went out stands.
             return None;
@@ -459,7 +509,10 @@ impl Membership {
             return None;
         }
         self.registered_at = Some(now);
+        self.register_retry_at = None;
+        self.refusal_note = None;
         self.listed = Some((set.purpose, set.min, set.max, set.title.clone()));
+        self.listed_options = Some(options);
         notes.push(format!("listing the party \"{}\"", set.title));
         *message = notes.join("; ");
         Some(party::register(options, set.purpose, set.min, set.max, &set.title))

@@ -41,7 +41,7 @@ fn world() -> World {
     let mut w = World::default();
     w.me.gid = ME;
     w.me.name = "hollowfern".into();
-    w.ents.insert(GM, Entity { ref_id: 1, kind: Kind::Player, pos: Default::default(), name: Some("[GM]Sam".into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(GM, Entity { ref_id: 1, kind: Kind::Player, pos: Default::default(), name: Some("[GM]Sam".into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     w
 }
 

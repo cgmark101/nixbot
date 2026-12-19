@@ -90,7 +90,7 @@ fn pet_setup(level: u32, state: u8) -> (World, RefView, Bot) {
 
 fn pet_out(w: &mut World) {
     w.pets.insert(PET, nix_native::world::Pet { ref_id: 7000, band: 4, hp: 100, capacity: 28, ..Default::default() });
-    w.ents.insert(PET, nix_native::world::Entity { ref_id: 7000, kind: nix_native::world::Kind::Cos, pos: w.me.pos, name: None, hp: Some(100), dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: Some(w.me.gid) });
+    w.ents.insert(PET, nix_native::world::Entity { ref_id: 7000, kind: nix_native::world::Kind::Cos, pos: w.me.pos, name: None, hp: Some(100), dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: Some(w.me.gid) });
 }
 
 #[test]

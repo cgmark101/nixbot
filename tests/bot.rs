@@ -40,7 +40,7 @@ const BUFF: u32 = 10376;
 
 fn setup() -> (World, RefView, Profile) {
     let mut refs = RefView::new(refs::empty());
-    refs.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), level: 1 });
+    refs.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), codename: "".into(), level: 1 });
     refs.local.skills.insert(
         ATTACK,
         SkillRef { group: 527, level: 3, name: "Strike".into(), target_required: true, cooldown_ms: 3000, action_ms: 500, mp: 10, ..Default::default() },
@@ -74,6 +74,7 @@ fn setup() -> (World, RefView, Profile) {
             rarity: 0,
             aux: 0,
             attack_flags: 0x10,
+            immobile: false,
             gold: 0,
             owner: None,
             owner_gid: None,
@@ -398,6 +399,7 @@ fn player(name: &str, x: f32) -> Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,

@@ -223,3 +223,27 @@ fn party_buffs_are_accepted_as_the_browser_bot_keeps_them_and_bad_ones_refused()
         assert!(apply_edits(&mut p, &[e("party.support.buffs", bad.clone())]).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn hunt_skip_pillars_and_exclude_edit_and_view() {
+    let empty = view(&json!({ "profile": {} }), &|_| None);
+    assert_eq!(empty["hunt"]["skipPillars"], false);
+    assert_eq!(empty["hunt"]["exclude"], "");
+
+    let mut p = json!({});
+    apply_edits(&mut p, &[
+        e("hunt.skipPillars", json!(true)),
+        e("hunt.exclude", json!("Dimension Pillar, Goon")),
+    ])
+    .unwrap();
+    assert_eq!(p["hunt"]["skipPillars"], true);
+    assert_eq!(p["hunt"]["exclude"], "Dimension Pillar, Goon");
+
+    let v = view(&json!({ "profile": p }), &|_| None);
+    assert_eq!(v["hunt"]["skipPillars"], true);
+    assert_eq!(v["hunt"]["exclude"], "Dimension Pillar, Goon");
+
+    assert!(apply_edits(&mut p, &[e("hunt.skipPillars", json!("yes"))]).is_err());
+    assert!(apply_edits(&mut p, &[e("hunt.exclude", json!(123))]).is_err());
+    assert!(apply_edits(&mut p, &[e("hunt.exclude", json!("x".repeat(513)))]).is_err());
+}

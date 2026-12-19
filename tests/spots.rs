@@ -61,7 +61,7 @@ fn setup(name: &str) -> (World, RefView, Bot, String) {
 }
 
 fn monster(at: Pos) -> Entity {
-    Entity { ref_id: 1933, kind: Kind::Monster, pos: Pos { x: at.x + 20.0, ..at }, name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id: 1933, kind: Kind::Monster, pos: Pos { x: at.x + 20.0, ..at }, name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn moved(bot: &Bot) -> bool {

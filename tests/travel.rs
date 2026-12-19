@@ -45,7 +45,7 @@ fn the_dead_end_reaches_the_spot_with_a_ride() {
 }
 
 fn npc(ref_id: u32, pos: Pos) -> Entity {
-    Entity { ref_id, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id, kind: Kind::Npc, pos, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 #[test]

@@ -99,7 +99,7 @@ fn tiers_open_together_and_the_next_town_follows_the_gear() {
 fn the_smith_sells_buys_and_the_sword_goes_on() {
     let r = refs();
     let mut w = world(8);
-    w.ents.insert(SMITH, Entity { ref_id: 2003, kind: Kind::Npc, pos: jangan(332.73, 1406.7), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(SMITH, Entity { ref_id: 2003, kind: Kind::Npc, pos: jangan(332.73, 1406.7), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     let s = TownSettings { enabled: true, sell_bag: false, ..Default::default() };
     let acts = HashMap::new();
     let mut round = Round::default();
@@ -187,7 +187,7 @@ fn a_new_leveler_without_gold_leaves_town_instead_of_parking() {
         w.bag.insert(40, Slot { ref_id: 61, qty: 10, ..Default::default() });
         w.me.gold = 0;
         w.me.pos = jangan(1580.0, 1400.0);
-        w.ents.insert(VENDOR, Entity { ref_id: 2005, kind: Kind::Npc, pos: jangan(1584.08, 1407.29), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+        w.ents.insert(VENDOR, Entity { ref_id: 2005, kind: Kind::Npc, pos: jangan(1584.08, 1407.29), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
         let s = TownSettings { enabled: true, supplies: vec![nix_native::town::Supply { kind: "hp", ref_id: 8, low: 20, target: 300 }], ..Default::default() };
         let acts = HashMap::new();
         let mut round = Round::default();
@@ -238,7 +238,7 @@ fn repairs_nobody_pays_for_do_not_hold_the_round() {
     scrolls(&mut r, &mut w);
     w.me.gold = 0;
     w.bag.get_mut(&6).unwrap().durability = Some(10);
-    w.ents.insert(SMITH, Entity { ref_id: 2003, kind: Kind::Npc, pos: jangan(332.73, 1406.7), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(SMITH, Entity { ref_id: 2003, kind: Kind::Npc, pos: jangan(332.73, 1406.7), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     let s = TownSettings { enabled: true, ..Default::default() };
     let acts = HashMap::new();
     let mut round = Round::default();
@@ -290,7 +290,7 @@ fn a_leveler_buys_the_potion_size_its_gold_carries() {
     let mut w = world(5);
     w.me.gold = 30_000;
     w.me.pos = jangan(1580.0, 1400.0);
-    w.ents.insert(VENDOR, Entity { ref_id: 2005, kind: Kind::Npc, pos: jangan(1584.08, 1407.29), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(VENDOR, Entity { ref_id: 2005, kind: Kind::Npc, pos: jangan(1584.08, 1407.29), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     // The supply: X-Large potions, 350, refill at 20.
     let s = TownSettings { enabled: true, leveling: true, supplies: vec![nix_native::town::Supply { kind: "hp", ref_id: 8, low: 20, target: 350 }], ..Default::default() };
     // Too poor for potions: no trip for them.
@@ -338,7 +338,7 @@ fn a_leveling_round_leaves_even_with_supplies_this_town_does_not_sell() {
     scrolls(&mut r, &mut w);
     w.me.gold = 96_000;
     w.me.pos = jangan(1580.0, 1400.0);
-    w.ents.insert(VENDOR, Entity { ref_id: 2005, kind: Kind::Npc, pos: jangan(1584.08, 1407.29), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(VENDOR, Entity { ref_id: 2005, kind: Kind::Npc, pos: jangan(1584.08, 1407.29), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     // Cure pills: Jangan's potion merchant sells none.
     let s = TownSettings { enabled: true, leveling: true, supplies: vec![nix_native::town::Supply { kind: "cure", ref_id: 58, low: 10, target: 500 }], ..Default::default() };
     let acts = HashMap::new();

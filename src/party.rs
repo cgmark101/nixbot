@@ -80,6 +80,11 @@ pub struct Matching {
     /// Our own listing's id.
     pub own: Option<u32>,
     pub request: Option<Application>,
+    /// Counts applications, so each is answered once even when the same player applies again.
+    pub request_seq: u32,
+    /// Counts `0xB6FF` listing refusals (result != 1), and the last refusal code.
+    pub register_refusal_seq: u32,
+    pub register_refusal: Option<u16>,
     /// The last join result: (flag, detail/code).
     pub result: Option<(u8, u8)>,
 }
@@ -158,7 +163,10 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
         }
         // Party update: 1 dissolved, 2 joined, 3 left, 6 member update, 9 new leader.
         0x3E58 => match r.u8()? {
-            1 => *s = Social { invitation: s.invitation, invitation_seq: s.invitation_seq, resurrection: s.resurrection, resurrection_seq: s.resurrection_seq, ..Default::default() },
+            1 => {
+                *s = Social { invitation: s.invitation, invitation_seq: s.invitation_seq, resurrection: s.resurrection, resurrection_seq: s.resurrection_seq, ..Default::default() };
+                w.matching.own = None;
+            }
             2 => {
                 let m = member_row(&mut r)?;
                 if let Some(x) = s.members.iter_mut().find(|x| x.id == m.id) {
@@ -171,6 +179,7 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
                 let id = r.u32()?;
                 if Some(id) == s.self_id {
                     *s = Social { invitation: s.invitation, invitation_seq: s.invitation_seq, resurrection: s.resurrection, resurrection_seq: s.resurrection_seq, ..Default::default() };
+                    w.matching.own = None;
                 } else {
                     s.members.retain(|m| m.id != id);
                 }
@@ -186,7 +195,12 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
                     }
                 }
             }
-            9 => s.leader = r.u32()?,
+            9 => {
+                s.leader = r.u32()?;
+                if s.self_id.is_some() && s.self_id != Some(s.leader) {
+                    w.matching.own = None;
+                }
+            }
             _ => {}
         },
         // Invitation [2|3][u32 inviter][u8 options] or resurrection [4|8][u32 caster].
@@ -229,10 +243,26 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
                 m.rows.push(Listing { id, party, leader, members, kind, purpose, min, max, title });
             }
         }
-        // Register / modify ack: [1][u32 entry]... | [2][code].
+        // Register / modify ack: [1][u32 entry]... | [2][u16 code].
         0xB6FF | 0xB3DC => {
             if r.u8()? == 1 {
                 w.matching.own = Some(r.u32()?);
+                w.matching.register_refusal = None;
+            } else {
+                let code = if r.left() >= 2 {
+                    r.u16()?
+                } else if r.left() == 1 {
+                    r.u8()? as u16
+                } else {
+                    0
+                };
+                if op == 0xB3DC {
+                    // Modifying our listing failed (for example, the server already removed it): register anew.
+                    w.matching.own = None;
+                } else {
+                    w.matching.register_refusal_seq = w.matching.register_refusal_seq.wrapping_add(1);
+                    w.matching.register_refusal = Some(code);
+                }
             }
         }
         // Listing deleted: [1][u32 id].
@@ -253,6 +283,7 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
             r.u8()?;
             let member = member_row(&mut r)?;
             w.matching.request = Some(Application { a, b, name: member.name, expires: Instant::now() + Duration::from_secs(10) });
+            w.matching.request_seq = w.matching.request_seq.wrapping_add(1);
         }
         // Our application's result: [1][detail 0 refused / 1 joined / 2 no reply] | [2][code].
         0xB5BF => {

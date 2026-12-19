@@ -34,7 +34,7 @@ Comments in these files name the OpenSRO source files they follow.
 The game window's script (`app/src/game.js`) follows OpenSRO's client for the simulation worker's name and its
 session messages (`engine/runtime/simulation/host.ts`, `engine/contracts/simulation.ts`).
 
-Protocol facts (packet layouts, opcodes, limits, server rules) in `src/chargen.rs`, `src/cmd.rs`, `src/exchange.rs`,
+Protocol facts (packet layouts, opcodes, limits, server rules) in `src/chargen.rs`, `src/cmd.rs`, `src/pet_attack.rs`, `src/exchange.rs`,
 `src/groups.rs`, `src/training.rs` and other files were also read from OpenSRO's sources; the comments name them.
 
 ## Game data

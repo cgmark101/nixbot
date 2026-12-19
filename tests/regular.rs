@@ -485,6 +485,7 @@ fn mob(at: Pos) -> nix_native::world::Entity {
         rarity: 0,
         aux: 0,
         attack_flags: 0x10,
+        immobile: false,
         gold: 0,
         owner: None,
         owner_gid: None,

@@ -447,6 +447,8 @@ pub fn view(record: &Value, skill_name: &dyn Fn(u32) -> Option<String>) -> Value
             "onDeath": s("hunt.onDeath", "stop"),
             "classes": classes,
             "travel": b("hunt.travel", true),
+            "skipPillars": b("hunt.skipPillars", false),
+            "exclude": s("hunt.exclude", ""),
         },
         "potion": {
             "enabled": b("potion.enabled", true),
@@ -528,6 +530,7 @@ pub fn view(record: &Value, skill_name: &dyn Fn(u32) -> Option<String>) -> Value
             "damageInc": mall("damageInc", 5, 20),
             "damageAbs": mall("damageAbs", 5, 20),
         },
+        "pet": { "attack": { "on": b("pet.attack.on", false), "recall": b("pet.attack.recall", true), "radius": n("pet.attack.radius", 15), "timeout": n("pet.attack.timeout", 3), "resend": n("pet.attack.resend", 5) } },
         "goldStorage": { "on": b("goldStorage.on", false) },
         "buffs": buffs,
         "rotations": ROTATION_LISTS.iter().map(|c| {

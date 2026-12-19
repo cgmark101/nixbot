@@ -42,7 +42,7 @@ fn u32le(v: u32) -> Vec<u8> {
 }
 
 fn entity(ref_id: u32, kind: Kind, pos: Pos, name: Option<&str>) -> Entity {
-    Entity { ref_id, kind, pos, name: name.map(Into::into), hp: Some(1000), dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id, kind, pos, name: name.map(Into::into), hp: Some(1000), dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 /// A depositor in Hotan with a stack its item rule stores, the storage character of this process

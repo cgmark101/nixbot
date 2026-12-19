@@ -173,6 +173,21 @@ pub fn pet_pickup(pet: u32, ground: u32) -> Frame {
     (0x706D, p)
 }
 
+/// 0x769E COS command, attack: [u32 pet gid][2][u32 target gid] (OpenSRO coscommand.go DecodeCosCommand).
+pub fn pet_attack(pet: u32, target: u32) -> Frame {
+    let mut p = pet.to_le_bytes().to_vec();
+    p.push(2);
+    p.extend_from_slice(&target.to_le_bytes());
+    (0x769E, p)
+}
+
+/// 0x769E COS command, follow (call the pet back to its owner): [u32 pet gid][9].
+pub fn pet_follow(pet: u32) -> Frame {
+    let mut p = pet.to_le_bytes().to_vec();
+    p.push(9);
+    (0x769E, p)
+}
+
 /// 0x705B pet behaviour: [u32 gid][u8 1 = band 3 | 2 = band 4][u32 mode].
 pub fn pet_behavior(pet: u32, band: u32, mode: u32) -> Frame {
     let mut p = pet.to_le_bytes().to_vec();

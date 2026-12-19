@@ -149,7 +149,7 @@ pub(crate) fn smith_repairs(refs: &RefView, s: &Slot, i: &ItemRef) -> bool {
 
 /// The pickup pet's bag is so full that the town's use of it is worth a trip.
 pub fn pet_full(c: &Ctx) -> bool {
-    let Some((_, pet, _)) = loot::pickup_pet(c.w) else { return false };
+    let Some((_, pet)) = loot::pickup_pet_bag(c.w) else { return false };
     let free = (pet.capacity as usize).saturating_sub(pet.bag.len());
     if free > c.s.pet_free {
         return false;

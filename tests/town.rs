@@ -37,7 +37,7 @@ fn refs() -> RefView {
     r.local.items.insert(REVERSE, item(0x19EC, "Reverse Return Scroll", "ITEM_ETC_SCROLL_REVERSE_RETURN"));
     r.local.items.insert(SUN_BLADE, item(0x2C | (1 << 7), "Blade", "ITEM_CH_BLADE_10_C_RARE"));
     r.local.items.insert(PLAIN_BLADE, item(0x2C | (1 << 7), "Blade", "ITEM_CH_BLADE_10"));
-    r.local.objs.insert(2074, ObjRef { kind: "npc".into(), tid_word: 0, name: "Potion merchant".into(), level: 1 });
+    r.local.objs.insert(2074, ObjRef { kind: "npc".into(), tid_word: 0, name: "Potion merchant".into(), codename: "".into(), level: 1 });
     r
 }
 
@@ -190,7 +190,7 @@ fn vendor_visit_in_hotan_then_reverse_to_the_spot() {
     w.bag.insert(22, Slot { ref_id: REVERSE, qty: 3, ..Default::default() });
     w.ents.insert(
         VENDOR,
-        Entity { ref_id: 2074, kind: Kind::Npc, pos: hotan(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None },
+        Entity { ref_id: 2074, kind: Kind::Npc, pos: hotan(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None },
     );
     let mut bot = Bot::new(profile(spot), spot);
     let mut t = Instant::now();
@@ -324,7 +324,7 @@ fn a_jittering_town_walk_without_gain_moves_on_in_a_minute() {
     w.bag.insert(21, Slot { ref_id: RETURN, qty: 10, ..Default::default() });
     w.ents.insert(
         VENDOR,
-        Entity { ref_id: 2074, kind: Kind::Npc, pos: hotan(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None },
+        Entity { ref_id: 2074, kind: Kind::Npc, pos: hotan(832.16, 1093.64), name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None },
     );
     let s = settings();
     let acts = Default::default();
@@ -391,7 +391,7 @@ fn party_offer(w: &mut World, r: &RefView) {
     w.apply(0x35D6, &info, r);
     w.ents.insert(
         HEALER,
-        Entity { ref_id: 1907, kind: Kind::Player, pos: w.me.pos, name: Some("hollowfern".into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None },
+        Entity { ref_id: 1907, kind: Kind::Player, pos: w.me.pos, name: Some("hollowfern".into()), hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None },
     );
     let mut res = vec![4];
     res.extend_from_slice(&HEALER.to_le_bytes());
@@ -500,9 +500,9 @@ fn return_scrolls_come_from_the_hotan_grocer() {
     w.bag.insert(20, Slot { ref_id: HP, qty: 300, ..Default::default() });
     w.bag.insert(21, Slot { ref_id: RETURN, qty: 1, ..Default::default() });
     w.bag.insert(22, Slot { ref_id: REVERSE, qty: 3, ..Default::default() });
-    w.ents.insert(GROCER, Entity { ref_id: 2075, kind: Kind::Npc, pos: grocer_at, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, gold: 0, owner: None, owner_gid: None });
+    w.ents.insert(GROCER, Entity { ref_id: 2075, kind: Kind::Npc, pos: grocer_at, name: None, hp: None, dead: false, rarity: 0, aux: 0, attack_flags: 0, immobile: false, gold: 0, owner: None, owner_gid: None });
     let mut r = r;
-    r.local.objs.insert(2075, ObjRef { kind: "npc".into(), tid_word: 0, name: "Grocer".into(), level: 1 });
+    r.local.objs.insert(2075, ObjRef { kind: "npc".into(), tid_word: 0, name: "Grocer".into(), codename: "".into(), level: 1 });
     let mut bot = Bot::new(profile(spot), spot);
     bot.town_now = true;
     let mut t = Instant::now();

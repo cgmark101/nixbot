@@ -11,7 +11,7 @@ use crate::{
     cmd::{self, Frame},
     gear,
     refs::{RefView, SkillRef},
-    world::{cooldown_key, Kind, World},
+    world::{cooldown_key, Entity, Kind, World},
 };
 
 /// A skill refused "not ready" (0x3005) waits this long before it is pressed again.
@@ -524,8 +524,36 @@ fn left_alone(bot: &Bot, g: u32, now: Instant) -> bool {
     bot.combat.left_alone.get(&g).is_some_and(|h| now < h.until)
 }
 
+/// Trap, dimension or tomb pillar: non-moving monster (`immobile`), or a monster whose codename
+/// or display name has a `pillar` or `trap` token/word.
+pub(crate) fn is_pillar(e: &Entity, refs: &RefView) -> bool {
+    if e.kind != Kind::Monster {
+        return false;
+    }
+    if e.immobile {
+        return true;
+    }
+    let obj = refs.obj(e.ref_id);
+    if obj.is_some_and(|o| o.codename.split('_').any(|tok| tok.eq_ignore_ascii_case("PILLAR") || tok.eq_ignore_ascii_case("TRAP"))) {
+        return true;
+    }
+    let name = e.name.as_deref().or_else(|| obj.map(|o| &*o.name)).unwrap_or("");
+    name.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("pillar") || w.eq_ignore_ascii_case("trap"))
+}
+
+fn name_excluded(exclude: &[String], e: &Entity, refs: &RefView) -> bool {
+    if exclude.is_empty() {
+        return false;
+    }
+    let obj = refs.obj(e.ref_id);
+    let name = e.name.as_deref().or_else(|| obj.map(|o| &*o.name)).unwrap_or("").to_lowercase();
+    let code = obj.map(|o| o.codename.to_lowercase()).unwrap_or_default();
+    exclude.iter().any(|x| !x.is_empty() && (name.contains(x.as_str()) || code.contains(x.as_str())))
+}
+
 /// The nearest living attacker within reach (whatever its class, level, area, flag or other hits).
-fn nearest_attacker(bot: &Bot, w: &World, except: Option<u32>, now: Instant) -> Option<u32> {
+fn nearest_attacker(bot: &Bot, w: &World, refs: &RefView, except: Option<u32>, now: Instant) -> Option<u32> {
     let reach = bot.profile.chase * ATTACKER_REACH;
     w.combat
         .attackers
@@ -533,6 +561,9 @@ fn nearest_attacker(bot: &Bot, w: &World, except: Option<u32>, now: Instant) -> 
         .filter(|g| Some(**g) != except && hitting(w, **g, now) && !left_alone(bot, **g, now))
         .filter_map(|g| {
             let e = w.ents.get(g).filter(|e| !e.dead)?;
+            if bot.profile.skip_pillars && is_pillar(e, refs) {
+                return None;
+            }
             let d = w.me.pos.dist(&e.pos).filter(|d| *d <= reach)?;
             Some((d, *g))
         })
@@ -547,6 +578,7 @@ fn nearest_candidate(bot: &Bot, w: &World, refs: &RefView, now: Instant) -> Opti
     w.ents
         .iter()
         .filter(|(g, e)| e.kind == Kind::Monster && !e.dead && e.attack_flags & 0x10 != 0 && !left_alone(bot, **g, now))
+        .filter(|(_, e)| !(p.skip_pillars && is_pillar(e, refs)) && !name_excluded(&p.exclude, e, refs))
         .filter(|(_, e)| p.classes.is_empty() || p.classes.get(class_of(e)) == Some(&true))
         .filter(|(_, e)| {
             let level = refs.obj(e.ref_id).map(|o| o.level as u32).unwrap_or(0);
@@ -596,7 +628,7 @@ fn pick_target(bot: &mut Bot, w: &World, refs: &RefView, carried: bool, now: Ins
             bot.target = None;
             bot.combat.watch = None;
         } else if bot.profile.priority_attackers && !hitting(w, g, now) {
-            if let Some(a) = nearest_attacker(bot, w, Some(g), now) {
+            if let Some(a) = nearest_attacker(bot, w, refs, Some(g), now) {
                 take_target(bot, w, refs, a, now);
                 return Some(a);
             }
@@ -605,7 +637,7 @@ fn pick_target(bot: &mut Bot, w: &World, refs: &RefView, carried: bool, now: Ins
             return Some(g);
         }
     }
-    let pick = nearest_attacker(bot, w, None, now).or_else(|| if carried { None } else { nearest_candidate(bot, w, refs, now) })?;
+    let pick = nearest_attacker(bot, w, refs, None, now).or_else(|| if carried { None } else { nearest_candidate(bot, w, refs, now) })?;
     take_target(bot, w, refs, pick, now);
     Some(pick)
 }
@@ -693,7 +725,7 @@ mod tests {
         w.me.pos = Pos { region: 25256, x: 1000.0, y: 0.0, z: 450.0 };
         w.ents.insert(
             MOB,
-            Entity { ref_id: 1, kind: Kind::Monster, pos: w.me.pos, name: None, hp: Some(5), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: None },
+            Entity { ref_id: 1, kind: Kind::Monster, pos: w.me.pos, name: None, hp: Some(5), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: None },
         );
         w
     }

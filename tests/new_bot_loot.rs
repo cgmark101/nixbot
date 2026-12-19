@@ -36,13 +36,13 @@ fn at(x: f32) -> Pos {
 }
 
 fn ent(kind: Kind, ref_id: u32, x: f32) -> Entity {
-    Entity { ref_id, kind, pos: at(x), name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, gold: 0, owner: None, owner_gid: None }
+    Entity { ref_id, kind, pos: at(x), name: None, hp: Some(50), dead: false, rarity: 0, aux: 0, attack_flags: 0x10, immobile: false, gold: 0, owner: None, owner_gid: None }
 }
 
 fn setup() -> (World, RefView, Profile) {
     temp_data();
     let mut r = RefView::new(refs::empty());
-    r.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), level: 10 });
+    r.local.objs.insert(1933, ObjRef { kind: "monster".into(), tid_word: 198, name: "Mangyang".into(), codename: "".into(), level: 10 });
     r.local.items.insert(SWORD, ItemRef { type_flags: 0x2C | (1 << 7), name: "Blade".into(), codename: "ITEM_CH_SWORD_08_A_RARE".into(), params: [0; 4], fields: Default::default() });
     r.local.skills.insert(STRIKE, SkillRef { group: 527, level: 1, name: "Strike".into(), target_required: true, action_ms: 500, ..Default::default() });
     let mut w = World::default();

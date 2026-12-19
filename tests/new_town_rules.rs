@@ -241,3 +241,31 @@ fn ammunition_and_scrolls_are_on_hand() {
         assert!(town_rules::to_storage(&rules, id, r.item(id).unwrap(), false), "{id}");
     }
 }
+
+/// `pet_full` checks the pet's bag record even when the pet entity is not in `w.ents` (right after
+/// a teleport or while out of view), and ignores dead or 0-HP pets.
+#[test]
+fn pet_full_works_without_pet_entity_in_ents() {
+    let r = refs();
+    let mut s = settings();
+    s.pet_full = true;
+    s.pet_free = 1;
+    let a = HashMap::new();
+    let mut w = nix_native::world::World::default();
+    let mut bag = std::collections::BTreeMap::new();
+    bag.insert(0, nix_native::world::Slot { ref_id: MOON, qty: 1, ..Default::default() });
+    w.pets.insert(500_001, nix_native::world::Pet { ref_id: 9001, band: 4, hp: 500, capacity: 2, bag, dead: false, command_mode: None });
+    assert!(w.ents.is_empty());
+    let now = std::time::Instant::now();
+    let c = nix_native::town::Ctx { w: &w, refs: &r, nav: None, s: &s, rules: ItemRules { settings: &s, by_item: &a }, now };
+    assert!(town_rules::pet_full(&c));
+
+    // Dead or 0-HP pet: not full.
+    w.pets.get_mut(&500_001).unwrap().dead = true;
+    let c = nix_native::town::Ctx { w: &w, refs: &r, nav: None, s: &s, rules: ItemRules { settings: &s, by_item: &a }, now };
+    assert!(!town_rules::pet_full(&c));
+    w.pets.get_mut(&500_001).unwrap().dead = false;
+    w.pets.get_mut(&500_001).unwrap().hp = 0;
+    let c = nix_native::town::Ctx { w: &w, refs: &r, nav: None, s: &s, rules: ItemRules { settings: &s, by_item: &a }, now };
+    assert!(!town_rules::pet_full(&c));
+}
