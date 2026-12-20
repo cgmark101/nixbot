@@ -996,3 +996,152 @@ fn the_way_back_counts_from_the_end_of_the_cast() {
     }
     assert!(gave.is_some_and(|n| (19_000..=19_500).contains(&n)), "{gave:?}");
 }
+
+fn party_led(w: &mut World, r: &RefView, leader: u32, members: &[(u32, &str, u8)]) {
+    let mut p = vec![3];
+    p.extend_from_slice(&leader.to_le_bytes());
+    p.push(3);
+    p.push(members.len() as u8 + 1);
+    for (id, n, s) in members {
+        p.extend_from_slice(&row(*id, n, *s));
+    }
+    p.extend_from_slice(&row(ME, "Cedar", 0xAA));
+    w.apply(0x35D6, &p, r);
+}
+
+#[test]
+fn non_casters_and_unavailable_peers_do_not_block_cleric() {
+    let r = refs();
+    let mut w = world(&r, 200.0);
+    const L: u32 = 910_001;
+    w.ents.insert(10, player("Ash", 120.0, false));
+    w.ents.insert(11, player("Yew", 130.0, false));
+    party_led(&mut w, &r, L, &[(OAK, "Oak", 0xA0), (10, "Ash", 0xAA), (11, "Yew", 0xAA)]);
+    party::report_caster(L, "Ash", party::CasterReport::new(false, None, vec![]));
+    party::report_caster(L, "Yew", party::CasterReport::new(false, None, vec![]));
+    let mut p = Party::default();
+    let got = p.resurrect(&w, &r, &set(), &home(), None, false, true, Instant::now());
+    party::forget_caster("Ash");
+    party::forget_caster("Yew");
+    assert!(is_raise(&got, OAK), "{got:?} ({})", p.raising);
+}
+
+#[test]
+fn out_of_range_and_low_hp_members_do_not_block_cleric() {
+    let r = refs();
+    let mut w = world(&r, 200.0);
+    // Out of res_radius, different region, and low HP (< 60%, nibble 4).
+    w.ents.insert(10, player("Ash", 900.0, false));
+    w.ents.insert(11, Entity { pos: Pos { region: 25257, x: 120.0, y: 0.0, z: 450.0 }, ..player("Yew", 120.0, false) });
+    w.ents.insert(12, player("Elm", 120.0, false));
+    party(&mut w, &r, &[(OAK, "Oak", 0xA0), (10, "Ash", 0xAA), (11, "Yew", 0xAA), (12, "Elm", 0xA4)]);
+    let mut p = Party::default();
+    let got = p.resurrect(&w, &r, &set(), &home(), None, false, true, Instant::now());
+    assert!(is_raise(&got, OAK), "{got:?} ({})", p.raising);
+}
+
+#[test]
+fn many_unknown_ahead_wait_is_capped_well_within_revive_wait() {
+    let r = refs();
+    let mut w = world(&r, 200.0);
+    for (id, name) in [(10, "A1"), (11, "A2"), (12, "A3"), (13, "A4"), (14, "A5")] {
+        w.ents.insert(id, player(name, 120.0, false));
+    }
+    party(&mut w, &r, &[(OAK, "Oak", 0xA0), (10, "A1", 0xAA), (11, "A2", 0xAA), (12, "A3", 0xAA), (13, "A4", 0xAA), (14, "A5", 0xAA)]);
+
+    // Default reviveWaitS = 20: wait is capped at MAX_LINE_WAIT (8 s), leaving 12 s to raise.
+    let mut p = Party::default();
+    let t0 = Instant::now();
+    assert_eq!(p.resurrect(&w, &r, &set(), &home(), None, false, true, t0), Rescue::default());
+    assert_eq!(p.resurrect(&w, &r, &set(), &home(), None, false, true, ms(t0, 7900)), Rescue::default());
+    assert!(is_raise(&p.resurrect(&w, &r, &set(), &home(), None, false, true, t0 + party::MAX_LINE_WAIT), OAK));
+
+    // Short reviveWaitS = 15 caps wait to 15 - 12 = 3 s; reviveWaitS = 12 caps wait to 0 s.
+    let short15 = PartySettings { revive_wait_s: 15, ..set() };
+    let mut p15 = Party::default();
+    assert_eq!(p15.resurrect(&w, &r, &short15, &home(), None, false, true, t0), Rescue::default());
+    assert!(is_raise(&p15.resurrect(&w, &r, &short15, &home(), None, false, true, ms(t0, 3000)), OAK));
+
+    let short12 = PartySettings { revive_wait_s: 12, ..set() };
+    assert!(is_raise(&Party::default().resurrect(&w, &r, &short12, &home(), None, false, true, t0), OAK));
+}
+
+#[test]
+fn active_peer_cleric_holds_second_cleric_and_stalled_peer_yields() {
+    let r = refs();
+    let mut w = world(&r, 200.0);
+    const L: u32 = 910_002;
+    w.ents.insert(10, player("ClericOne", 120.0, false));
+    party_led(&mut w, &r, L, &[(OAK, "Oak", 0xA0), (10, "ClericOne", 0xAA)]);
+    party::report_caster(L, "ClericOne", party::CasterReport::new(true, Some(OAK), vec![]));
+
+    let mut p = Party::default();
+    let t0 = Instant::now();
+    // Active peer holds second cleric past CASTER_STEP up to MAX_LINE_WAIT without double-casting.
+    assert_eq!(p.resurrect(&w, &r, &set(), &home(), None, false, true, t0), Rescue::default());
+    assert_eq!(p.resurrect(&w, &r, &set(), &home(), None, false, true, t0 + party::CASTER_STEP), Rescue::default());
+    assert!(is_raise(&p.resurrect(&w, &r, &set(), &home(), None, false, true, t0 + party::MAX_LINE_WAIT), OAK));
+
+    // When peer drops out (can_raise = false) or skips Oak, second cleric raises immediately.
+    party::report_caster(L, "ClericOne", party::CasterReport::new(true, None, vec![OAK]));
+    let got_skip = Party::default().resurrect(&w, &r, &set(), &home(), None, false, true, t0);
+    party::report_caster(L, "ClericOne", party::CasterReport::new(false, None, vec![]));
+    let got_down = Party::default().resurrect(&w, &r, &set(), &home(), None, false, true, t0);
+    party::forget_caster("ClericOne");
+    assert!(is_raise(&got_skip, OAK), "{got_skip:?}");
+    assert!(is_raise(&got_down, OAK), "{got_down:?}");
+}
+
+#[test]
+fn party_tick_records_corpse_time_before_resurrect_runs() {
+    let r = refs();
+    let mut w = world(&r, 200.0);
+    w.ents.insert(10, player("Ash", 120.0, false));
+    w.ents.insert(11, player("Yew", 130.0, false));
+    party(&mut w, &r, &[(OAK, "Oak", 0xA0), (10, "Ash", 0xAA), (11, "Yew", 0xAA)]);
+    let mut p = Party::default();
+    let t0 = Instant::now();
+    // Party::tick sees Oak dead at t0 even if resurrect() is delayed until CASTER_STEP * 2 later.
+    p.tick(&w, &r, &set(), t0);
+    assert!(is_raise(&p.resurrect(&w, &r, &set(), &home(), None, false, true, t0 + party::CASTER_STEP * 2), OAK));
+}
+
+#[test]
+fn wrong_weapon_cleric_sub_skips_raise_without_blocking_corpse_line() {
+    let mut r = refs();
+    r.local.skills.insert(RAISE, SkillRef { weapon_kinds: [15, 255], ..raise_skill(30, 3, 150, 0, 100) });
+    // Staff (kind 11, two-handed weapon type_flags) in primary slot 6 instead of Cleric rod (kind 15).
+    r.local.items.insert(500, nix_native::refs::ItemRef { type_flags: 0x2C | (6 << 7) | (11 << 11), name: "Staff".into(), codename: "".into(), params: [0; 4], fields: Default::default() });
+    let mut w = world(&r, 120.0);
+    w.bag.insert(6, nix_native::world::Slot { ref_id: 500, qty: 1, ..Default::default() });
+
+    let mut p = Party::default();
+    let t0 = Instant::now();
+    let res = p.resurrect(&w, &r, &set(), &home(), None, false, true, t0);
+    assert_eq!(res, Rescue::default());
+    assert!(p.raising.contains("needs a Cleric rod (kind 15)"), "{}", p.raising);
+    assert_eq!(p.active_raise_target(t0), None);
+}
+
+#[test]
+fn dungeon_raise_walks_directly_when_ground_is_none() {
+    let r = refs();
+    let dun = |x: f32| Pos { region: 0x8004, x, y: 0.0, z: 450.0 };
+    let mut w = world(&r, 100.0);
+    w.me.pos = dun(100.0);
+    let mut corpse = player("Oak", 450.0, true);
+    corpse.pos = dun(450.0);
+    w.ents.insert(OAK, corpse);
+
+    let mut p = Party::default();
+    let t0 = Instant::now();
+    let res = p.resurrect(&w, &r, &set(), &dun(100.0), None, false, true, t0);
+    match res.order {
+        Some(Order::Walk(pt)) => {
+            assert_eq!(pt.region, 0x8004);
+            assert!(pt.x > 100.0, "expected direct step toward Oak, got {pt:?}");
+        }
+        other => panic!("expected direct dungeon walk, got {other:?} ({})", p.raising),
+    }
+    assert!(!p.raising.contains("no collision data here"), "{}", p.raising);
+}

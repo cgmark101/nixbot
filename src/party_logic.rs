@@ -1,7 +1,10 @@
 //! Getting into the right party: joining the main's through the matching board or its invitation, or
 //! leading one, listing it and accepting applicants; leaving a wrong one.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use crate::{
     cmd::Frame,
@@ -30,6 +33,10 @@ pub const REGISTER_GAP: Duration = Duration::from_secs(30);
 /// Backoff after a `0xB6FF` listing refusal: doubles from 60 s up to 10 min (60, 120, 240, 480, 600 s).
 pub const REGISTER_REFUSAL_FIRST: Duration = Duration::from_secs(60);
 pub const REGISTER_REFUSAL_MAX: Duration = Duration::from_secs(600);
+/// 0xB6FF refusal code when the server already holds a live listing for this party.
+pub const REFUSAL_ALREADY_LISTED: u16 = 0x24;
+/// How long a completed board scan for our own listing counts as recent.
+pub const ADOPT_BOARD_FRESH: Duration = BOARD_REST;
 /// An accepted invitation with no party after this: the board again (writer's choice in 3-10 s; the
 /// join answer comes within a second or two, five leaves room for a slow link).
 pub const INVITE_WAIT: Duration = Duration::from_secs(5);
@@ -106,6 +113,12 @@ struct Board {
     blocked: Option<u32>,
 }
 
+/// Scanning the board after `0x24` (already listed) to adopt our live listing id.
+struct AdoptScan {
+    asked: Option<(u8, Instant)>,
+    next: u8,
+}
+
 /// Where joining and leading stand.
 #[derive(Default)]
 pub struct Membership {
@@ -116,9 +129,9 @@ pub struct Membership {
     applied_at: Option<Instant>,
     /// In the main's party at the last step.
     in_main: bool,
-    /// The last answer of any kind (consent or application), and the application answered (`Matching::request_seq`).
+    /// The last answer of any kind (consent or application), and recent answered application sequences (`Matching::request_seq`).
     answered_at: Option<Instant>,
-    answered_seq: Option<u32>,
+    answered_seqs: VecDeque<u32>,
     /// The invitation consented to (`Social::invitation_seq`) and until when its party is waited for.
     invitation_seq: u32,
     invite_until: Option<Instant>,
@@ -133,6 +146,12 @@ pub struct Membership {
     register_fails: u32,
     register_retry_at: Option<Instant>,
     refusal_note: Option<String>,
+    /// Active board scan after `0x24` and timestamps for recent board fetches / scans.
+    adopt_scan: Option<AdoptScan>,
+    adopt_scanned_at: Option<Instant>,
+    board_seen_seq: u32,
+    board_seen_at: Option<Instant>,
+    known_own: Option<u32>,
     /// The application result (`Matching::result`) when our last application went out, while its
     /// answer is awaited: a change to "joined" is a join.
     result_before: Option<Option<(u8, u8)>>,
@@ -146,6 +165,8 @@ impl Membership {
         self.register_fails = 0;
         self.register_retry_at = None;
         self.refusal_note = None;
+        self.adopt_scan = None;
+        self.adopt_scanned_at = None;
     }
 
     /// The board is read anew from the first page, at once; earlier applications hold nothing back.
@@ -386,45 +407,65 @@ impl Membership {
 
         // Applications, whether or not our listing is known here.
         let mut waiting = false;
-        match &w.matching.request {
-            None => self.answered_seq = None,
-            Some(app) if self.answered_seq != Some(w.matching.request_seq) => {
-                let expired = now >= app.expires;
-                let listed = set.accept_names.is_empty() || set.accept_names.iter().any(|n| same(n, &app.name));
-                if !may_lead {
-                    notes.push(format!("an application from {} waits; not leading this party", app.name));
-                    waiting = true;
-                } else if !room {
-                    notes.push(format!("an application from {} waits; the party is full", app.name));
-                    waiting = true;
-                } else if expired {
-                    if may_answer(self.answered_at, now) {
-                        self.answered_seq = Some(w.matching.request_seq);
-                        self.answered_at = Some(now);
-                        *message = format!("no reply to {}'s application (expired)", app.name);
-                        return Some(party::answer(app.a, app.b, 2));
-                    }
-                    waiting = true;
-                } else if !listed {
-                    // Decline unlisted players right away so the server's pending request slot clears for listed players.
-                    if may_answer(self.answered_at, now) {
-                        self.answered_seq = Some(w.matching.request_seq);
-                        self.answered_at = Some(now);
-                        *message = format!("declining {} (not on the accept list)", app.name);
-                        return Some(party::answer(app.a, app.b, 0));
-                    }
-                    waiting = true;
-                } else {
-                    if may_answer(self.answered_at, now) {
-                        self.answered_seq = Some(w.matching.request_seq);
-                        self.answered_at = Some(now);
-                        *message = format!("accepting {} into the party", app.name);
-                        return Some(party::answer(app.a, app.b, 1));
-                    }
-                    waiting = true;
+        if w.matching.requests.is_empty() && w.matching.request.is_none() {
+            self.answered_seqs.clear();
+        }
+        let next_app: Option<(u32, &party::Application)> = w
+            .matching
+            .requests
+            .iter()
+            .find(|(seq, _)| !self.answered_seqs.contains(seq))
+            .map(|(seq, app)| (*seq, app))
+            .or_else(|| {
+                w.matching
+                    .request
+                    .as_ref()
+                    .filter(|_| !self.answered_seqs.contains(&w.matching.request_seq))
+                    .map(|app| (w.matching.request_seq, app))
+            });
+        let record_answer = |seqs: &mut VecDeque<u32>, seq: u32| {
+            if !seqs.contains(&seq) {
+                seqs.push_back(seq);
+                while seqs.len() > 64 {
+                    seqs.pop_front();
                 }
             }
-            Some(_) => {}
+        };
+        if let Some((app_seq, app)) = next_app {
+            let expired = now >= app.expires;
+            let listed = set.accept_names.is_empty() || set.accept_names.iter().any(|n| same(n, &app.name));
+            if !may_lead {
+                notes.push(format!("an application from {} waits; not leading this party", app.name));
+                waiting = true;
+            } else if !room {
+                notes.push(format!("an application from {} waits; the party is full", app.name));
+                waiting = true;
+            } else if expired {
+                if may_answer(self.answered_at, now) {
+                    record_answer(&mut self.answered_seqs, app_seq);
+                    self.answered_at = Some(now);
+                    *message = format!("no reply to {}'s application (expired)", app.name);
+                    return Some(party::answer(app.a, app.b, 2));
+                }
+                waiting = true;
+            } else if !listed {
+                // Decline unlisted players right away so the server's pending request slot clears for listed players.
+                if may_answer(self.answered_at, now) {
+                    record_answer(&mut self.answered_seqs, app_seq);
+                    self.answered_at = Some(now);
+                    *message = format!("declining {} (not on the accept list)", app.name);
+                    return Some(party::answer(app.a, app.b, 0));
+                }
+                waiting = true;
+            } else {
+                if may_answer(self.answered_at, now) {
+                    record_answer(&mut self.answered_seqs, app_seq);
+                    self.answered_at = Some(now);
+                    *message = format!("accepting {} into the party", app.name);
+                    return Some(party::answer(app.a, app.b, 1));
+                }
+                waiting = true;
+            }
         }
 
         if !set.auto_recruit {
@@ -432,11 +473,25 @@ impl Membership {
             *message = notes.join("; ");
             return None;
         }
-        if let Some(id) = w.matching.own {
+        if w.matching.board_seq != self.board_seen_seq {
+            self.board_seen_seq = w.matching.board_seq;
+            self.board_seen_at = Some(now);
+        }
+        let own = w.matching.own.or_else(|| (!me.is_empty() && may_lead).then(|| w.matching.rows.iter().find(|l| same(&l.leader, me)).map(|l| l.id)).flatten());
+        if let Some(id) = own {
+            self.adopt_scan = None;
+            self.adopt_scanned_at = None;
             self.refusal_seq = w.matching.register_refusal_seq;
             self.register_fails = 0;
             self.register_retry_at = None;
             self.refusal_note = None;
+            if self.known_own != Some(id) {
+                self.known_own = Some(id);
+                if let Some(row) = w.matching.rows.iter().find(|l| l.id == id) {
+                    self.listed = Some((row.purpose, row.min, row.max, row.title.clone()));
+                    self.listed_options = Some(row.kind);
+                }
+            }
             let want = (set.purpose, set.min, set.max, set.title.clone());
             let valid = set.min >= 1 && set.max <= PARTY_LEVEL_MAX && set.min <= set.max && (1..=50).contains(&set.title.encode_utf16().count());
             let waited = self.registered_at.is_none_or(|t| now.saturating_duration_since(t) >= REGISTER_GAP);
@@ -452,6 +507,7 @@ impl Membership {
             *message = notes.join("; ");
             return None;
         }
+        self.known_own = None;
         if w.matching.register_refusal_seq != self.refusal_seq {
             self.refusal_seq = w.matching.register_refusal_seq;
             if let Some(code) = w.matching.register_refusal {
@@ -459,6 +515,15 @@ impl Membership {
                 let wait = REGISTER_REFUSAL_FIRST.saturating_mul(1u32 << (self.register_fails - 1).min(16)).min(REGISTER_REFUSAL_MAX);
                 self.register_retry_at = Some(now + wait);
                 self.refusal_note = Some(format!("listing refused (code {code:#04x}); trying again in {} s", wait.as_secs()));
+                if code == REFUSAL_ALREADY_LISTED {
+                    let fetched_recently = self.adopt_scanned_at.is_some_and(|t| now.saturating_duration_since(t) < ADOPT_BOARD_FRESH)
+                        || (self.board_seen_at.is_some_and(|t| now.saturating_duration_since(t) < ADOPT_BOARD_FRESH)
+                            && w.matching.pages > 0
+                            && w.matching.page >= w.matching.pages);
+                    if !fetched_recently {
+                        self.adopt_scan = Some(AdoptScan { asked: None, next: 1 });
+                    }
+                }
             }
         }
         let want_listed = (set.purpose, set.min, set.max, set.title.as_str());
@@ -469,6 +534,32 @@ impl Membership {
             self.register_retry_at = None;
             self.refusal_note = None;
             self.registered_at = None;
+            self.adopt_scan = None;
+        }
+        if !waiting && may_lead && room {
+            if let Some(mut scan) = self.adopt_scan.take() {
+                if let Some((n, at)) = scan.asked {
+                    if now.saturating_duration_since(at) < PAGE_GAP {
+                        self.adopt_scan = Some(scan);
+                        return None;
+                    }
+                    scan.asked = None;
+                    if n < w.matching.pages {
+                        scan.next = n + 1;
+                    } else {
+                        self.adopt_scanned_at = Some(now);
+                        scan.next = 0;
+                    }
+                }
+                if scan.next >= 1 {
+                    let page = scan.next;
+                    scan.asked = Some((page, now));
+                    self.adopt_scan = Some(scan);
+                    notes.push("listing refused (code 0x24); checking the party board for our existing listing".into());
+                    *message = notes.join("; ");
+                    return Some(party::page(page));
+                }
+            }
         }
         let title_units = set.title.encode_utf16().count();
         let level = w.me.level;

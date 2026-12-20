@@ -464,7 +464,7 @@ fn only_the_first_in_line_casts_and_the_next_steps_in_later() {
     let t0 = Instant::now();
     let raise = |p: &mut Party, w: &World, t: Instant| p.resurrect(w, &r, &set, &at(100.0), None, false, true, t);
     assert_eq!(raise(&mut p, &w, t0), Rescue::default(), "hollowfern casts first");
-    assert_eq!(raise(&mut p, &w, t0 + Duration::from_secs(11)), Rescue::default());
+    assert_eq!(raise(&mut p, &w, t0 + party::CASTER_STEP - Duration::from_secs(1)), Rescue::default());
     assert!(matches!(raise(&mut p, &w, t0 + party::CASTER_STEP).order, Some(Order::Raise { gid: LEADER, .. })), "still down: our turn");
     // The first in line out of view: we are first.
     w.ents.remove(&FIRST);

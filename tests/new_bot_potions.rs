@@ -336,3 +336,73 @@ fn a_pill_starts_the_potion_delay() {
     assert!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_millis(500))).is_empty(), "within potion_delay_ms of the pill");
     assert_eq!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_millis(1000))), vec![cmd::use_item(20, TF_HP)]);
 }
+
+#[test]
+fn uncurable_high_bits_like_combustion_never_use_cure_pills() {
+    let (mut w, r, mut p) = setup();
+    bag(&mut w, 23, PILL, 5);
+    p.cure = true;
+    let t0 = Instant::now();
+    for state in [0x40000u32, 1 << 6, 1 << 12, 1 << 15, 0x20_0000, 0x40_0000] {
+        w.me.abnormal = state;
+        let mut bot = Bot::new(p.clone(), w.me.pos);
+        assert!(uses(&bot.tick(&w, &r, None, t0)).is_empty(), "state {state:#x} should not trigger cure pill");
+    }
+    // Combustion combined with Poison cures only Poison (event logs 0x8, not 0x40008).
+    w.me.abnormal = 0x40000 | POISON;
+    let mut bot = Bot::new(p, w.me.pos);
+    assert_eq!(uses(&bot.tick(&w, &r, None, t0)), vec![cmd::use_item(23, TF_PILL)]);
+    assert!(bot.events.iter().any(|e| e.contains("states 0x8")), "{:?}", bot.events);
+    w.combat.item_reply = Some((t0 + Duration::from_millis(50), true, 0));
+    w.me.abnormal = 0x40000;
+    assert!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_millis(1100))).is_empty());
+}
+
+#[test]
+fn stubborn_curable_bit_backs_off_after_two_tries_and_resets_when_cleared() {
+    let (mut w, r, mut p) = setup();
+    bag(&mut w, 23, PILL, 10);
+    p.cure = true;
+    let t0 = Instant::now();
+    let bind = 1u32 << 7;
+    w.me.abnormal = bind;
+    let mut bot = Bot::new(p, w.me.pos);
+
+    // Two ineffective tries (receipt succeeds, bit remains set) back off that bit for 60 s.
+    assert_eq!(uses(&bot.tick(&w, &r, None, t0)), vec![cmd::use_item(23, TF_PILL)]);
+    w.combat.item_reply = Some((t0 + Duration::from_millis(50), true, 0));
+    assert_eq!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_millis(1100))), vec![cmd::use_item(23, TF_PILL)]);
+    w.combat.item_reply = Some((t0 + Duration::from_millis(1150), true, 0));
+    for s in 2..60u64 {
+        assert!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_secs(s))).is_empty(), "{s} s");
+    }
+    let backoff_events: Vec<&String> = bot.events.iter().filter(|e| e.contains("backing off 60 s")).collect();
+    assert_eq!(backoff_events.len(), 1, "{:?}", bot.events);
+
+    // Another curable state (Poison) is still cured while Bind is suppressed.
+    w.me.abnormal = bind | POISON;
+    assert_eq!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_secs(10))), vec![cmd::use_item(23, TF_PILL)]);
+    w.combat.item_reply = Some((t0 + Duration::from_secs(10) + Duration::from_millis(50), true, 0));
+
+    // Once Bind clears and later reappears, it is curable immediately again.
+    w.me.abnormal = 0;
+    assert!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_secs(12))).is_empty());
+    w.me.abnormal = bind;
+    assert_eq!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_secs(13))), vec![cmd::use_item(23, TF_PILL)]);
+}
+
+#[test]
+fn multi_state_progress_does_not_trigger_cure_backoff() {
+    let (mut w, r, mut p) = setup();
+    bag(&mut w, 23, PILL, 10);
+    p.cure = true;
+    let t0 = Instant::now();
+    let mut bot = Bot::new(p, w.me.pos);
+    w.me.abnormal = (1 << 0) | (1 << 3) | (1 << 4);
+    for (step, remaining) in [(0u64, (1 << 3) | (1 << 4)), (1100, 1 << 4), (2200, 0)] {
+        assert_eq!(uses(&bot.tick(&w, &r, None, t0 + Duration::from_millis(step))), vec![cmd::use_item(23, TF_PILL)], "step {step}");
+        w.combat.item_reply = Some((t0 + Duration::from_millis(step + 50), true, 0));
+        w.me.abnormal = remaining;
+    }
+    assert!(!bot.events.iter().any(|e| e.contains("backing off")), "{:?}", bot.events);
+}

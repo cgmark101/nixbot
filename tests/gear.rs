@@ -6,7 +6,7 @@ use nix_native::{
     bot::Bot,
     cmd,
     profile::Profile,
-    gear::{self, Need},
+    gear::{self, Need, Swap, Tick},
     refs::{self, ItemRef, Refs, Reqi, RefView, SkillRef},
     wire::Pos,
     world::{Slot, World},
@@ -527,4 +527,33 @@ fn the_bot_tells_the_town_round_which_weapon_kinds_its_buffs_need() {
     let mut bot = Bot::new(off, w.me.pos);
     bot.tick(&w, &refs, None, Instant::now());
     assert!(bot.profile.town.buff_weapons.is_empty());
+}
+
+#[test]
+fn swap_waits_while_action_open_and_recovers_fast_on_item_refusal() {
+    let (mut w, refs, p) = setup(11);
+    let t0 = Instant::now();
+
+    // While an attack/cast action is open, Bot does not start a weapon cycle (no 0x706D).
+    w.combat.action_open = true;
+    let mut bot = Bot::new(p, w.me.pos);
+    let frames = bot.tick(&w, &refs, None, t0);
+    assert!(!frames.iter().any(|fr| fr.0 == 0x706D), "{frames:?}");
+
+    // Swap in Step::Equip also holds while action_open, then moves once action closes.
+    let mut swap = Swap::start(&w, &refs, &[11], vec![BUFF], t0).unwrap();
+    assert!(matches!(swap.tick(&w, &refs, t0 + Duration::from_millis(100)), Tick::Wait));
+    w.combat.action_open = false;
+    assert!(matches!(swap.tick(&w, &refs, t0 + Duration::from_millis(150)), Tick::Send((0x706D, _))));
+
+    // Server refuses 0x706D: Swap transitions to Restore and completes immediately at +200ms without 4s timeout or 2s settle.
+    w.item_refusals += 1;
+    w.last_inventory_error = Some(0x1e);
+    match swap.tick(&w, &refs, t0 + Duration::from_millis(200)) {
+        Tick::Done { worn, failed, note } => {
+            assert!(worn && failed, "{note}");
+            assert!(note.contains("refused (code 0x1e)"), "{note}");
+        }
+        other => panic!("expected immediate Done after refusal, got {}", matches!(other, Tick::Wait)),
+    }
 }

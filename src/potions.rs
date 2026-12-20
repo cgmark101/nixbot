@@ -53,9 +53,21 @@ impl PotionKind {
     }
 }
 
-// Abnormal states: every bit but zombie (5) is curable; 14 cannot be cured.
+// Abnormal state bits (0x33A6 mask 4):
+// 0 Freezing, 1 Frostbite, 2 Electric shock, 3 Burn, 4 Poison,
+// 5 Zombie (uncurable; also blocks HP/vigor potions),
+// 6 Sleep (cannot act), 7 Bind, 8 Dull, 9 Fear, 10 Short sight, 11 Bleed,
+// 12 Petrify (cannot act), 13 Darkness, 14 uncurable lock (blocks all pill curing).
+// Bits 15..31 (e.g. Disease, Decay, 0x40000 Combustion, Weaken, Impotent, Division,
+// 0x20_0000 / 0x40_0000 recovery penalties) are not cured by universal pills.
 const ZOMBIE: u32 = 1 << 5;
 const UNCURABLE: u32 = 1 << 14;
+const CURABLE: u32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 13);
+
+/// Consecutive cure pills that clear no targeted state bit before backing off those bits.
+const CURE_FAIL_LIMIT: u8 = 2;
+/// Backoff duration for state bits a cure pill failed to clear (lifted at once if the bit clears).
+const CURE_SUPPRESS: Duration = Duration::from_secs(60);
 
 /// Between a use and its receipt the server's lane is not known yet: the kind is held this long
 /// from the send (the shortest server cooldown is 1 s, so a second use inside it would be refused).
@@ -68,6 +80,12 @@ pub(crate) struct PotionState {
     last_use: Option<Instant>,
     /// The bot's own hold per lane, from the send.
     held: HashMap<u32, Instant>,
+    /// Curable state mask targeted by the last cure pill, awaiting its outcome.
+    cure_pending: Option<u32>,
+    /// Consecutive ineffective cure tries per state bit (`1 << n`).
+    cure_fails: HashMap<u32, u8>,
+    /// State bits suppressed after repeated ineffective cure tries, until cleared or deadline.
+    cure_suppressed: HashMap<u32, Instant>,
 }
 
 /// A whole-number percentage, rounded down; a maximum of 0 counts as full.
@@ -120,7 +138,61 @@ fn lane_free(kind: PotionKind, bot: &Bot, w: &World, now: Instant) -> bool {
 
 /// The potion or pill due now, by the profile's marks. One item use at a time (`Bot::item_sent`).
 pub(crate) fn drink(bot: &mut Bot, w: &World, refs: &RefView, now: Instant) -> Option<Frame> {
-    if w.me.dead || bot.item_sent.is_some() {
+    if w.me.dead {
+        bot.potions.cure_pending = None;
+        bot.potions.cure_fails.clear();
+        bot.potions.cure_suppressed.clear();
+        return None;
+    }
+    bot.potions.cure_fails.retain(|&bit, _| w.me.abnormal & bit != 0);
+    let mut expired = vec![];
+    bot.potions.cure_suppressed.retain(|&bit, &mut until| {
+        if w.me.abnormal & bit == 0 {
+            return false;
+        }
+        if now >= until {
+            expired.push(bit);
+            return false;
+        }
+        true
+    });
+    for bit in expired {
+        bot.potions.cure_fails.insert(bit, CURE_FAIL_LIMIT - 1);
+    }
+    if let Some(tried) = bot.potions.cure_pending {
+        if tried & !w.me.abnormal != 0 {
+            bot.potions.cure_pending = None;
+            for bit in 0..32u32 {
+                let m = 1u32 << bit;
+                if tried & m != 0 && w.me.abnormal & m == 0 {
+                    bot.potions.cure_fails.remove(&m);
+                }
+            }
+        } else if bot.item_sent.is_none() && lane_free(PotionKind::Cure, bot, w, now) {
+            bot.potions.cure_pending = None;
+            let remaining = tried & w.me.abnormal;
+            let mut newly_suppressed = 0u32;
+            for bit in 0..32u32 {
+                let m = 1u32 << bit;
+                if remaining & m == 0 {
+                    continue;
+                }
+                let count = bot.potions.cure_fails.entry(m).or_insert(0);
+                *count = count.saturating_add(1);
+                if *count >= CURE_FAIL_LIMIT {
+                    bot.potions.cure_suppressed.insert(m, now + CURE_SUPPRESS);
+                    newly_suppressed |= m;
+                }
+            }
+            if newly_suppressed != 0 {
+                bot.event(format!(
+                    "potion: cure pill did not clear states {newly_suppressed:#x} after {CURE_FAIL_LIMIT} tries; backing off {} s",
+                    CURE_SUPPRESS.as_secs()
+                ));
+            }
+        }
+    }
+    if bot.item_sent.is_some() {
         return None;
     }
     if bot.potions.last_use.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(bot.profile.potion_delay_ms)) {
@@ -135,7 +207,8 @@ pub(crate) fn drink(bot: &mut Bot, w: &World, refs: &RefView, now: Instant) -> O
     // A mark of 0 is that side switched off.
     let vigor_hp = !zombie && p.vigor.is_some_and(|(h, _)| h > 0 && hp <= h);
     let vigor_mp = !zombie && p.vigor.is_some_and(|(_, m)| m > 0 && mp <= m);
-    let states = w.me.abnormal & !ZOMBIE;
+    let suppressed = bot.potions.cure_suppressed.keys().copied().fold(0u32, |a, b| a | b);
+    let states = w.me.abnormal & CURABLE & !suppressed;
     let cure = p.cure && states != 0 && w.me.abnormal & UNCURABLE == 0;
     // Survival first: HP (plain, then vigor), then MP (plain, then vigor), pills last.
     let wanted = [
@@ -154,6 +227,7 @@ pub(crate) fn drink(bot: &mut Bot, w: &World, refs: &RefView, now: Instant) -> O
         bot.potions.last_use = Some(now);
         bot.potions.held.insert(kind.lane(), now + OWN_HOLD);
         if kind == PotionKind::Cure {
+            bot.potions.cure_pending = Some(states);
             bot.event(format!("potion: cure pill for states {:#x} (HP {hp}%, MP {mp}%) from slot {slot}", states));
         } else {
             bot.event(format!("potion: {} at HP {hp}% MP {mp}% from slot {slot}", kind.key()));
