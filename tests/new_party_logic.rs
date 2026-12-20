@@ -1359,3 +1359,118 @@ fn listing_refusal_0xb6ff_surfaces_code_backs_off_and_logs_once() {
     let summary = party::summary(&w, Some(&bot.party));
     assert!(summary["status"].as_str().unwrap_or("").contains("0x2c05"), "{summary}");
 }
+
+#[test]
+fn listing_refusal_0x24_scans_board_and_adopts_existing_listing() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = leader_set();
+    let mut w = world();
+    let mut p = Party::default();
+
+    // Leader sends 0x76FF, server refuses with [2][u16 0x24] (already listed).
+    assert_eq!(op(&p.tick(&w, &r, &set, t0)), Some(0x76FF));
+    w.apply(0xB6FF, &[2, 0x24, 0x00], &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 500)), Some(party::page(1)));
+    assert!(p.message.contains("0x24") && p.message.contains("board"), "{}", p.message);
+
+    // Page 1 of 2 only has other leaders: waits PAGE_GAP then asks page 2.
+    w.apply(0xB588, &board(1, 2, &[(9, "Aspen", 2, 3, 1, 90)]), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 2900)), None);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 3000)), Some(party::page(2)));
+
+    // Page 2 of 2 has our listing under different casing ("cedar" vs "Cedar").
+    w.apply(0xB588, &board(2, 2, &[(77, "cedar", 1, 3, 1, 90)]), &r);
+    assert_eq!(w.matching.own, Some(77));
+    assert_eq!(w.matching.register_refusal, None);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 3500)), None);
+    assert_eq!(p.message, "listed (77)");
+    for s in 4..40u64 {
+        assert_eq!(p.tick(&w, &r, &set, t0 + Duration::from_secs(s)), None);
+    }
+
+    // Updating settings later modifies the adopted listing id 77 via 0x73DC.
+    let updated = PartySettings { min: 10, max: 80, ..set.clone() };
+    assert_eq!(p.tick(&w, &r, &updated, t0 + Duration::from_secs(40)), Some(party::modify(77, 3, 0, 10, 80, "come along")));
+
+    // 2-byte [2, 0x24] format also triggers the board scan and adoption.
+    let mut w2 = world();
+    let mut p2 = Party::default();
+    assert_eq!(op(&p2.tick(&w2, &r, &set, t0)), Some(0x76FF));
+    w2.apply(0xB6FF, &[2, 0x24], &r);
+    assert_eq!(p2.tick(&w2, &r, &set, ms(t0, 500)), Some(party::page(1)));
+    w2.apply(0xB588, &board(1, 1, &[(78, "Cedar", 1, 3, 1, 90)]), &r);
+    assert_eq!(w2.matching.own, Some(78));
+    assert_eq!(p2.tick(&w2, &r, &set, ms(t0, 1000)), None);
+    assert_eq!(p2.message, "listed (78)");
+}
+
+#[test]
+fn listing_refusal_0x24_falls_back_to_backoff_when_not_on_board_and_respects_recent_fetch() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = leader_set();
+    let mut w = world();
+    let mut p = Party::default();
+
+    // Refuse with 0x24, scan 2 pages without finding our listing -> fall back to 60 s backoff.
+    assert_eq!(op(&p.tick(&w, &r, &set, t0)), Some(0x76FF));
+    w.apply(0xB6FF, &[2, 0x24, 0x00], &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 500)), Some(party::page(1)));
+    w.apply(0xB588, &board(1, 2, &[(9, "Aspen", 2, 3, 1, 90)]), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 3000)), Some(party::page(2)));
+    w.apply(0xB588, &board(2, 2, &[(10, "Birch", 2, 3, 1, 90)]), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 5500)), None);
+    assert!(p.message.contains("0x24") && p.message.contains("60 s"), "{}", p.message);
+    for s in 6..60u64 {
+        assert_eq!(p.tick(&w, &r, &set, t0 + Duration::from_secs(s)), None, "{s} s");
+    }
+    assert_eq!(op(&p.tick(&w, &r, &set, t0 + Duration::from_secs(61))), Some(0x76FF));
+
+    // A single-page board without us was just fetched recently: 0x24 does not re-scan right away.
+    let mut w2 = world();
+    let mut p2 = Party::default();
+    w2.apply(0xB588, &board(1, 1, &[(9, "Aspen", 2, 3, 1, 90)]), &r);
+    assert_eq!(op(&p2.tick(&w2, &r, &set, t0)), Some(0x76FF));
+    w2.apply(0xB6FF, &[2, 0x24, 0x00], &r);
+    assert_eq!(p2.tick(&w2, &r, &set, ms(t0, 500)), None);
+    assert!(p2.message.contains("0x24") && p2.message.contains("60 s"), "{}", p2.message);
+}
+
+#[test]
+fn existing_listing_already_on_board_is_adopted_without_registering() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = PartySettings { auto_accept: true, ..leader_set() };
+    let mut w = world();
+    let mut p = Party::default();
+
+    // Board already contains our listing led by "CEDAR" while own is None: adopted directly.
+    w.apply(0xB588, &board(1, 1, &[(88, "CEDAR", 1, 3, 1, 90)]), &r);
+    assert_eq!(w.matching.own, Some(88));
+    assert_eq!(p.tick(&w, &r, &set, t0), None);
+    assert_eq!(p.message, "listed (88)");
+
+    // Applications arriving on that adopted listing are still accepted before any board scan.
+    w.apply(0x75BF, &application(5, 6, "Elm"), &r);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 500)), Some(party::answer(5, 6, 1)));
+}
+
+#[test]
+fn burst_applications_are_queued_and_answered_in_order() {
+    let r = refs();
+    let t0 = Instant::now();
+    let set = PartySettings { auto_accept: true, auto_recruit: false, ..leader_set() };
+    let mut w = world();
+    let mut p = Party::default();
+
+    // Two concurrent applications arrive before any tick; `0x75BF` does not forge `own`.
+    w.apply(0x75BF, &application(10, 99, "Birch"), &r);
+    w.apply(0x75BF, &application(11, 99, "Elm"), &r);
+    assert_eq!(w.matching.own, None);
+
+    assert_eq!(p.tick(&w, &r, &set, t0), Some(party::answer(10, 99, 1)));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 500)), None);
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 1600)), Some(party::answer(11, 99, 1)));
+    assert_eq!(p.tick(&w, &r, &set, ms(t0, 3500)), None);
+}

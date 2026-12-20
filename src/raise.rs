@@ -37,6 +37,8 @@ pub const MOVED: f32 = 3.0;
 pub const HOME_NEAR: f32 = 12.0;
 /// A member walked to in vain is not tried again for this long (own: the answer window and 30 s).
 pub const REST: Duration = Duration::from_secs(RES_WINDOW.as_secs() + 30);
+/// Grace period after a raise cast ends during which peers still yield while the offer reaches the victim.
+const OFFER_GRACE: Duration = Duration::from_secs(2);
 
 /// What raising members wants of the bot now.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -106,6 +108,8 @@ pub struct Rescuer {
     resting: HashMap<u32, Instant>,
     /// The hunt waits for the cast until then.
     cast_hold: Option<Instant>,
+    /// End of each member's active raise cast hold, for peer coordination.
+    cast_until: HashMap<u32, Instant>,
     last_cast: Option<Instant>,
     /// Reasons already in the log, by member and kind ("pressure", "line"): told once, and again only
     /// after the reason had ended.
@@ -144,6 +148,35 @@ impl Rescuer {
     pub fn drop_it(&mut self) {
         self.trip = None;
         self.cast_hold = None;
+        self.cast_until.clear();
+    }
+
+    /// Drop an active post-cast hold without abandoning other rescuer state.
+    pub fn cancel_cast_hold(&mut self) {
+        self.cast_hold = None;
+        self.cast_until.clear();
+    }
+
+    /// Member id we are walking out to raise or actively casting on (within OFFER_GRACE after cast_hold).
+    pub fn active_target(&self, now: Instant) -> Option<u32> {
+        if let Some(t) = self.trip.as_ref().filter(|t| !t.back) {
+            return Some(t.member);
+        }
+        self.cast_until.iter().find(|(_, until)| now < **until + OFFER_GRACE).map(|(id, _)| *id)
+    }
+
+    /// Member ids rested after a failed walk or offered a raise (once active grace has elapsed).
+    pub fn skipped_targets(&self, now: Instant) -> Vec<u32> {
+        let mut out: Vec<u32> = self.resting.iter().filter(|(_, until)| now < **until).map(|(id, _)| *id).collect();
+        for (id, at) in &self.offered {
+            if now.saturating_duration_since(*at) < RES_WINDOW
+                && self.cast_until.get(id).is_none_or(|until| now >= *until + OFFER_GRACE)
+                && !out.contains(id)
+            {
+                out.push(*id);
+            }
+        }
+        out
     }
 
     /// A reason of this kind holds `member` back: a notice, the first time since it last ended.
@@ -179,6 +212,7 @@ impl Rescuer {
         let down = |id: u32| w.social.members.iter().any(|m| m.id == id && m.status & 15 == 0);
         // Offers and rests are forgotten once the member is up again or has left.
         self.offered.retain(|id, _| down(*id));
+        self.cast_until.retain(|id, _| down(*id));
         self.resting.retain(|id, t| down(*id) && now < *t);
         self.told.retain(|(id, _)| down(*id));
 
@@ -188,18 +222,27 @@ impl Rescuer {
             return Rescue::default();
         }
         let skill = best_raise(w, v.refs);
-        let Some((skill_id, skill)) = skill.filter(|_| v.set.auto_res) else {
+        let skip_why: Option<(String, Option<&str>)> = if !v.set.auto_res {
+            Some((String::new(), Some("autoRes is off")))
+        } else if let Some((_, ref s)) = skill {
+            crate::gear::mismatch_text(w, v.refs, s).map(|why| (why, None))
+        } else {
+            Some(("no raising skill learned".into(), None))
+        };
+        if let Some((msg, notice_why)) = skip_why {
             self.cast_hold = None;
-            *message = if v.set.auto_res { "no raising skill learned".into() } else { String::new() };
+            *message = msg.clone();
             if let Some(t) = self.trip.take() {
                 if !t.back {
                     self.offered.insert(t.member, now);
                 }
-                notices.push(format!("stopped the walk to {}: {}", t.name, if v.set.auto_res { "no raising skill learned" } else { "autoRes is off" }));
+                let reason = notice_why.unwrap_or(&msg);
+                notices.push(format!("stopped the walk to {}: {reason}", t.name));
                 return Rescue { order: Some(Order::Walk(w.me.pos)), ..Default::default() };
             }
             return Rescue::default();
-        };
+        }
+        let (skill_id, skill) = skill.expect("checked above");
         let reach = reach(&skill);
 
         // After a cast: the action time, and as long as the character casts.
@@ -240,7 +283,7 @@ impl Rescuer {
             if self.offered.get(&m.id).is_some_and(|t| now.saturating_duration_since(*t) < RES_WINDOW) || self.resting.contains_key(&m.id) {
                 continue;
             }
-            if let Some(n) = line.ahead(w, m.id, now) {
+            if let Some(n) = line.ahead(w, v.set, m.id, &e.pos, now) {
                 waits.push(format!("waiting in line for {}: {n} ahead", m.name));
                 self.tell(notices, m.id, "line", format!("waiting in line to raise {}", m.name));
                 continue;
@@ -305,7 +348,9 @@ impl Rescuer {
     fn cast(&mut self, v: &View, member: u32, name: &str, gid: u32, skill_id: u32, skill: &SkillRef, message: &mut String, notices: &mut Vec<String>) -> Rescue {
         let now = v.now;
         let action = if skill.action_ms > 0 { Duration::from_millis(skill.action_ms as u64) } else { DEFAULT_ACTION };
-        self.cast_hold = Some(now + action.max(MIN_ACTION) + AFTER_CAST);
+        let until = now + action.max(MIN_ACTION) + AFTER_CAST;
+        self.cast_hold = Some(until);
+        self.cast_until.insert(member, until);
         self.last_cast = Some(now);
         self.offered.insert(member, now);
         notices.push(format!("raise offered to {name}"));
@@ -397,6 +442,14 @@ impl Rescuer {
     fn walk<G: Ground + ?Sized>(&mut self, mut t: Trip, ground: Option<&G>, to: &Pos, arrival: f32, v: &View, message: &mut String) -> Rescue {
         let now = v.now;
         let r = match ground {
+            None if v.w.me.pos.region & 0x8000 != 0 && v.w.me.pos.region == to.region => {
+                if v.casting || t.last_move.is_some_and(|m| now.saturating_duration_since(m) < MOVE_GAP) {
+                    hold()
+                } else {
+                    t.last_move = Some(now);
+                    Rescue { hold: true, order: Some(Order::Walk(crate::cmd::toward(&v.w.me.pos, to, 400.0))), gave_up: None }
+                }
+            }
             None => {
                 *message = format!("{}; no collision data here", message);
                 hold()

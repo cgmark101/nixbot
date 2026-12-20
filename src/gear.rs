@@ -220,8 +220,8 @@ pub struct Swap {
     weapon: u32,
     buffs: Vec<u32>,
     step: Step,
-    /// A move in flight: (source, destination, ref expected at destination, sent).
-    pending: Option<(u8, u8, u32, Instant)>,
+    /// A move in flight: (source, destination, ref expected at destination, sent, item_refusals then).
+    pending: Option<(u8, u8, u32, Instant, u64)>,
     /// A cast in flight: (skill, sent).
     casting: Option<(u32, Instant)>,
     started: Instant,
@@ -284,31 +284,44 @@ impl Swap {
     }
 
     pub fn tick(&mut self, w: &World, refs: &RefView, now: Instant) -> Tick {
-        // A move waits for the bag to show the item at its destination.
-        if let Some((src, dst, expect, at)) = self.pending {
+        // A move waits for the bag to show the item at its destination, a refusal, or MOVE_CONFIRM.
+        if let Some((src, dst, expect, at, refusals)) = self.pending {
+            let refused = w.item_refusals > refusals;
+            let timed_out = now.duration_since(at) > MOVE_CONFIRM;
             if w.bag.get(&dst).is_some_and(|s| s.ref_id == expect) {
                 self.pending = None;
-            } else if now.duration_since(at) > MOVE_CONFIRM {
+            } else if refused || timed_out {
                 self.pending = None;
-                self.unconfirmed = true;
+                if timed_out && !refused {
+                    self.unconfirmed = true;
+                }
                 self.failed = true;
+                let code_note = if refused {
+                    w.last_inventory_error.map(|c| format!(" (code {c:#04x})")).unwrap_or_else(|| " (refused)".into())
+                } else {
+                    String::new()
+                };
                 if matches!(self.step, Step::Restore) {
                     // Send it again (after a back-off), never claim the gear is on.
                     self.restore_tries += 1;
                     let what = if dst == OFFHAND_SLOT { "combat shield" } else { "combat weapon" };
                     if self.restore_tries >= RESTORE_TRIES {
                         return Tick::Done {
-                            note: format!("{}{what} still not worn: move {src}→{dst} not confirmed {} times", self.prefix(), self.restore_tries),
+                            note: format!("{}{what} still not worn: move {src}→{dst} not confirmed {} times{code_note}", self.prefix(), self.restore_tries),
                             worn: false,
                             failed: true,
                         };
                     }
                     let wait = RETRY_BASE * (1 << (self.restore_tries - 1));
                     self.retry_at = Some(now + wait);
-                    self.note = format!("restore move {src}→{dst} not confirmed (try {} of {RESTORE_TRIES}, again in {}s)", self.restore_tries, wait.as_secs());
+                    self.note = format!("restore move {src}→{dst} not confirmed{code_note} (try {} of {RESTORE_TRIES}, again in {}s)", self.restore_tries, wait.as_secs());
                     return Tick::Wait;
                 }
-                self.note = format!("move {src}→{dst} not confirmed");
+                self.note = if refused {
+                    format!("move {src}→{dst} refused{code_note}")
+                } else {
+                    format!("move {src}→{dst} not confirmed")
+                };
                 self.step = Step::Restore;
             } else {
                 return Tick::Wait;
@@ -320,6 +333,10 @@ impl Swap {
         }
         match self.step {
             Step::Equip => {
+                // Moving equipment fails (0xB06D refusal) while a server action/cast is open.
+                if w.combat.action_open {
+                    return Tick::Wait;
+                }
                 let buff_tf = refs.item(self.weapon).map(|r| r.type_flags).unwrap_or(0);
                 // A two-handed buff weapon: take the shield off first.
                 if !one_handed(weapon_kind(buff_tf)) && w.bag.contains_key(&OFFHAND_SLOT) {
@@ -478,7 +495,7 @@ impl Swap {
 
     fn send_move(&mut self, w: &World, src: u8, dst: u8, now: Instant) -> Tick {
         let expect = w.bag.get(&src).map(|s| s.ref_id).unwrap_or(0);
-        self.pending = Some((src, dst, expect, now));
+        self.pending = Some((src, dst, expect, now, w.item_refusals));
         self.settle_until = None;
         Tick::Send(cmd::move_item(src, dst))
     }

@@ -129,6 +129,7 @@ pub struct Bot {
     /// Party play (party.rs): joining or leading, and resurrecting members.
     pub party: Party,
     pub(crate) party_note: String,
+    pub(crate) caster_name: Option<String>,
     /// Party support (support.rs): the last note logged, and heal skills already reported as
     /// needing a weapon that is not worn.
     pub(crate) support_note: String,
@@ -277,6 +278,9 @@ impl Drop for Bot {
         if let Some(name) = self.group_name.take() {
             crate::groups::forget(&name);
         }
+        if let Some(name) = self.caster_name.take() {
+            crate::party::forget_caster(&name);
+        }
     }
 }
 
@@ -424,6 +428,7 @@ impl Bot {
             inside_since: None,
             party: Party::default(),
             party_note: String::new(),
+            caster_name: None,
             support_note: String::new(),
             noted_once: Default::default(),
             support_buffs: Default::default(),
@@ -782,6 +787,7 @@ impl Bot {
         if !w.combat.teleporting {
             let set = self.party_set.as_ref().unwrap_or(&self.profile.party);
             let f = self.party.tick(w, refs, set, now);
+            self.report_caster(w, refs, now);
             if self.party.message != self.party_note {
                 self.party_note = self.party.message.clone();
                 if !self.party_note.is_empty() {
@@ -792,6 +798,8 @@ impl Bot {
                 out.push(f);
                 return out;
             }
+        } else {
+            self.report_caster(w, refs, now);
         }
         if self.mode != Mode::Hunting {
             self.party.cancel();
@@ -811,6 +819,9 @@ impl Bot {
             if self.dead_since.is_none() {
                 self.count_death(&me.pos, now);
                 self.death_at = Some(me.pos);
+            }
+            if self.res_scroll.is_none() {
+                self.item_sent = None;
             }
             // The server ends a return cast on death: the mark's use-and-cancel is over.
             self.recall_marking = None;
@@ -1366,7 +1377,8 @@ impl Bot {
         // A resurrection cast the server refused (0xB245 [2][code]) within 3 s.
         if let Some((at, id)) = self.raise_cast {
             if let Some((t, code)) = w.combat.last_cast_refusal.filter(|(t, _)| *t >= at) {
-                let _ = t;
+                self.combat.consume_refusal(t);
+                self.party.cancel_raise_hold();
                 if code == gear::WRONG_WEAPON {
                     let why = gear::wrong_weapon_text(w, refs, refs.skill(id));
                     self.event(format!("resurrect: skill {id} refused: {why}"));
@@ -1383,6 +1395,7 @@ impl Bot {
         let casting = self.busy_until.is_some_and(|t| now < t);
         let gap_ok = self.last_press.is_none_or(|t| now.duration_since(t).as_millis() >= self.profile.cast_gap_ms as u128);
         let rescue = self.party.resurrect(w, refs, &self.profile.party, &self.center, nav, casting, gap_ok, now);
+        self.report_caster(w, refs, now);
         for n in std::mem::take(&mut self.party.notices) {
             self.event(format!("resurrect: {n}"));
         }
@@ -2098,6 +2111,29 @@ impl Bot {
         }
     }
 
+    /// Publish this character's resurrection capability/state so peers in the same party know who can raise.
+    fn report_caster(&mut self, w: &World, refs: &RefView, now: Instant) {
+        if w.social.leader == 0 || w.me.name.is_empty() {
+            if let Some(name) = self.caster_name.take() {
+                crate::party::forget_caster(&name);
+            }
+            return;
+        }
+        let hunting_free = !w.me.dead && !w.combat.teleporting && self.mode == Mode::Hunting && self.walk.is_none() && self.travel.is_none() && self.town_move.is_none() && self.swap.is_none();
+        let skill = crate::raise::best_raise(w, refs).filter(|_| self.profile.party.auto_res);
+        let ready = hunting_free
+            && skill.as_ref().is_some_and(|(id, s)| {
+                !crate::gear::mismatch(w, refs, s)
+                    && crate::party::under_pressure(w, now).is_none()
+                    && w.combat.ready_at.get(&crate::world::cooldown_key(refs, *id)).is_none_or(|t| now >= *t)
+                    && (w.me.mp as u64) >= s.mp as u64 + s.mp_percent as u64 * w.me.max_mp as u64 / 100
+            });
+        let handling = self.party.active_raise_target(now);
+        let skipped = self.party.skipped_raise_targets(now);
+        crate::party::report_caster(w.social.leader, &w.me.name, crate::party::CasterReport::new(ready || handling.is_some(), handling, skipped));
+        self.caster_name = Some(w.me.name.clone());
+    }
+
     /// Leveling parties (groups.rs), every REPORT_EVERY: report this character to the plan, take
     /// its place there and the party settings that place gives (sparse log lines on a change).
     pub(crate) fn group_tick(&mut self, w: &World, now: Instant) {
@@ -2457,10 +2493,12 @@ impl Bot {
             Buffs::Cast(f) => return Some(f),
             Buffs::OtherWeapon(due) => due,
         };
-        // Buffs that need another weapon: one cycle per weapon kind set, only while nothing hits us.
+        // Buffs that need another weapon: one cycle per weapon kind set, only while nothing hits us
+        // and no cast/action is open on the server (0xB06D moves fail while action_open).
         let quiet = !w.combat.attackers.values().any(|t| now.duration_since(*t) < Duration::from_secs(4));
+        let may_swap = !w.combat.action_open && self.busy_until.is_none_or(|t| now >= t);
         if let Some((_, kinds)) = swap_due.first().cloned() {
-            if quiet && self.swap_skip_until.is_none_or(|t| now >= t) {
+            if quiet && may_swap && self.swap_skip_until.is_none_or(|t| now >= t) {
                 let buffs: Vec<u32> = swap_due.iter().filter(|(_, k)| *k == kinds).map(|(id, _)| *id).collect();
                 match Swap::start(w, refs, &kinds, buffs, now) {
                     Ok(swap) => {
@@ -2489,7 +2527,7 @@ impl Bot {
     /// weapon first, else the best fitting one (with a bag shield when it is one-handed). Only after
     /// 4 s without attackers, at most every 30 s.
     pub(crate) fn weapon_guard(&mut self, w: &World, refs: &RefView, now: Instant) -> Option<Frame> {
-        if self.mode != Mode::Hunting || self.swap.is_some() || self.item_sent.is_some() || self.walk.is_some() || self.travel.is_some() || self.town_move.is_some() {
+        if self.mode != Mode::Hunting || self.swap.is_some() || self.item_sent.is_some() || self.walk.is_some() || self.travel.is_some() || self.town_move.is_some() || w.combat.action_open {
             return None;
         }
         if self.guard_at.is_some_and(|t| now.duration_since(t) < Duration::from_secs(30)) {

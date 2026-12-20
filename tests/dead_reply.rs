@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use nix_native::{bot::Bot, cmd, profile::Profile, refs, wire::Pos, world::World};
+use nix_native::{bot::Bot, cmd, profile::Profile, refs, wire::Pos, world::{Slot, World}};
 
 #[path = "common/test_data.rs"]
 mod test_data;
@@ -83,4 +83,42 @@ fn a_party_resurrection_is_no_new_death_and_never_parks() {
     assert!(bot.tick(&w, &r, None, t0 + Duration::from_secs(40)).contains(&cmd::revive(1)));
     bot.tick(&w, &r, None, t0 + Duration::from_secs(105));
     assert!(!matches!(bot.mode, nix_native::bot::Mode::Parked(_)), "{:?} {:?}", bot.mode, bot.events);
+}
+
+#[test]
+fn death_clears_pending_potion_item_sent() {
+    temp_data();
+    let mut w = World::default();
+    w.me.gid = 100_010;
+    w.me.name = "Ash".into();
+    w.me.level = 30;
+    w.me.hp = 400;
+    w.me.max_hp = 1000;
+    w.me.pos = Pos { region: 24981, x: 900.0, y: -105.0, z: 200.0 };
+    w.equipment_slots = 13;
+    w.inventory_slots = 45;
+    w.bag.insert(20, Slot { ref_id: 8, qty: 20, ..Default::default() });
+    let mut r = refs::RefView::new(refs::empty());
+    r.local.items.insert(8, refs::ItemRef { type_flags: 0x08EC, name: "HP potion".into(), codename: "".into(), params: [300, 0, 0, 0], fields: Default::default() });
+    let mut p = Profile::default();
+    p.center = Some(w.me.pos);
+    p.hp_pct = Some(80);
+    p.mp_pct = None;
+    p.potion_delay_ms = 500;
+    p.normal_attack = false;
+    let mut bot = Bot::new(p, w.me.pos);
+
+    let t0 = Instant::now();
+    // Drinks HP potion at t0 (leaves `item_sent` pending because no server reply arrives).
+    bot.tick(&w, &r, None, t0);
+    assert_eq!(bot.events.iter().filter(|e| e.contains("potion: hp")).count(), 1, "{:?}", bot.events);
+
+    // Dies at +500ms, then is raised at +3s (well before the 10s item_sent timeout): drinks again at once.
+    w.me.dead = true;
+    w.me.hp = 0;
+    bot.tick(&w, &r, None, t0 + Duration::from_millis(500));
+    w.me.dead = false;
+    w.me.hp = 400;
+    bot.tick(&w, &r, None, t0 + Duration::from_secs(3));
+    assert_eq!(bot.events.iter().filter(|e| e.contains("potion: hp")).count(), 2, "{:?}", bot.events);
 }

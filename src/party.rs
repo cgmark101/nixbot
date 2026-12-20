@@ -4,7 +4,11 @@
 //!
 //! Parts (the party and matching packets) are ported from OpenSRO (AGPL-3.0-or-later), translated to Rust and changed: NOTICE.md.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use serde_json::Value;
@@ -77,9 +81,13 @@ pub struct Matching {
     pub page: u8,
     pub pages: u8,
     pub rows: Vec<Listing>,
+    /// Incremented whenever a `0xB588` board page decodes.
+    pub board_seq: u32,
     /// Our own listing's id.
     pub own: Option<u32>,
     pub request: Option<Application>,
+    /// FIFO queue of pending applications `(request_seq, Application)` so bursts aren't lost.
+    pub requests: VecDeque<(u32, Application)>,
     /// Counts applications, so each is answered once even when the same player applies again.
     pub request_seq: u32,
     /// Counts `0xB6FF` listing refusals (result != 1), and the last refusal code.
@@ -87,6 +95,36 @@ pub struct Matching {
     pub register_refusal: Option<u16>,
     /// The last join result: (flag, detail/code).
     pub result: Option<(u8, u8)>,
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn may_own_listing(w: &World) -> bool {
+    let s = &w.social;
+    if s.leader == 0 || s.members.is_empty() {
+        return true;
+    }
+    s.self_id == Some(s.leader) || s.members.iter().any(|m| m.id == s.leader && same_name(&m.name, &w.me.name))
+}
+
+/// Adopt an existing listing on the board led by `w.me.name` when `w.matching.own` is unset.
+pub fn adopt_own_listing(w: &mut World) -> Option<u32> {
+    if w.matching.own.is_some() || w.me.name.is_empty() || !may_own_listing(w) {
+        return w.matching.own;
+    }
+    let id = w.matching.rows.iter().find(|l| same_name(&l.leader, &w.me.name)).map(|l| l.id)?;
+    w.matching.own = Some(id);
+    w.matching.register_refusal = None;
+    Some(id)
+}
+
+fn clear_own_listing(m: &mut Matching, me: &str) {
+    m.own = None;
+    if !me.is_empty() {
+        m.rows.retain(|x| !same_name(&x.leader, me));
+    }
 }
 
 /// party-member.ts: one member row.
@@ -165,7 +203,7 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
         0x3E58 => match r.u8()? {
             1 => {
                 *s = Social { invitation: s.invitation, invitation_seq: s.invitation_seq, resurrection: s.resurrection, resurrection_seq: s.resurrection_seq, ..Default::default() };
-                w.matching.own = None;
+                clear_own_listing(&mut w.matching, &w.me.name);
             }
             2 => {
                 let m = member_row(&mut r)?;
@@ -179,7 +217,7 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
                 let id = r.u32()?;
                 if Some(id) == s.self_id {
                     *s = Social { invitation: s.invitation, invitation_seq: s.invitation_seq, resurrection: s.resurrection, resurrection_seq: s.resurrection_seq, ..Default::default() };
-                    w.matching.own = None;
+                    clear_own_listing(&mut w.matching, &w.me.name);
                 } else {
                     s.members.retain(|m| m.id != id);
                 }
@@ -198,7 +236,7 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
             9 => {
                 s.leader = r.u32()?;
                 if s.self_id.is_some() && s.self_id != Some(s.leader) {
-                    w.matching.own = None;
+                    clear_own_listing(&mut w.matching, &w.me.name);
                 }
             }
             _ => {}
@@ -219,29 +257,33 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
         },
         // Board page: [1][cur][pages][n] n x row | [2][code].
         0xB588 => {
-            let m = &mut w.matching;
-            m.pending = None;
-            if r.u8()? != 1 {
-                return Ok(true);
+            {
+                let m = &mut w.matching;
+                m.pending = None;
+                if r.u8()? != 1 {
+                    return Ok(true);
+                }
+                m.page = r.u8()?;
+                m.pages = r.u8()?;
+                let n = r.u8()?;
+                m.rows.clear();
+                for _ in 0..n {
+                    let id = r.u32()?;
+                    let party = r.u32()?;
+                    let ln = r.u16()? as usize;
+                    // windows-1252 on the client; ASCII names match either way.
+                    let leader: String = r.take(ln)?.iter().map(|&b| b as char).collect();
+                    r.u8()?;
+                    let members = r.u8()?;
+                    let kind = r.u8()?;
+                    let purpose = r.u8()?;
+                    let (min, max) = (r.u8()?, r.u8()?);
+                    let title = utf16(&mut r)?;
+                    m.rows.push(Listing { id, party, leader, members, kind, purpose, min, max, title });
+                }
+                m.board_seq = m.board_seq.wrapping_add(1);
             }
-            m.page = r.u8()?;
-            m.pages = r.u8()?;
-            let n = r.u8()?;
-            m.rows.clear();
-            for _ in 0..n {
-                let id = r.u32()?;
-                let party = r.u32()?;
-                let ln = r.u16()? as usize;
-                // windows-1252 on the client; ASCII names match either way.
-                let leader: String = r.take(ln)?.iter().map(|&b| b as char).collect();
-                r.u8()?;
-                let members = r.u8()?;
-                let kind = r.u8()?;
-                let purpose = r.u8()?;
-                let (min, max) = (r.u8()?, r.u8()?);
-                let title = utf16(&mut r)?;
-                m.rows.push(Listing { id, party, leader, members, kind, purpose, min, max, title });
-            }
+            adopt_own_listing(w);
         }
         // Register / modify ack: [1][u32 entry]... | [2][u16 code].
         0xB6FF | 0xB3DC => {
@@ -258,7 +300,7 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
                 };
                 if op == 0xB3DC {
                     // Modifying our listing failed (for example, the server already removed it): register anew.
-                    w.matching.own = None;
+                    clear_own_listing(&mut w.matching, &w.me.name);
                 } else {
                     w.matching.register_refusal_seq = w.matching.register_refusal_seq.wrapping_add(1);
                     w.matching.register_refusal = Some(code);
@@ -282,8 +324,15 @@ pub fn apply(w: &mut World, op: u16, p: &[u8]) -> Result<bool> {
             r.take(12)?;
             r.u8()?;
             let member = member_row(&mut r)?;
-            w.matching.request = Some(Application { a, b, name: member.name, expires: Instant::now() + Duration::from_secs(10) });
-            w.matching.request_seq = w.matching.request_seq.wrapping_add(1);
+            let app = Application { a, b, name: member.name, expires: Instant::now() + Duration::from_secs(10) };
+            let seq = w.matching.request_seq.wrapping_add(1);
+            w.matching.request_seq = seq;
+            w.matching.request = Some(app.clone());
+            w.matching.requests.retain(|(_, existing)| !(existing.a == a && existing.b == b));
+            w.matching.requests.push_back((seq, app));
+            while w.matching.requests.len() > 16 {
+                w.matching.requests.pop_front();
+            }
         }
         // Our application's result: [1][detail 0 refused / 1 joined / 2 no reply] | [2][code].
         0xB5BF => {
@@ -406,12 +455,67 @@ pub const APPLY_TRIES: u32 = 3;
 pub const APPLY_REST: Duration = Duration::from_secs(600);
 // Every living member casting on every corpse at once wastes casts and kills casters: one caster per
 // corpse, the living member in view with the lowest member id first; each next one in that order
-// steps in CASTER_STEP later if the corpse is still down. No cast while under RES_MIN_HP_PCT HP or with
+// steps in CASTER_STEP later if the corpse is still down (capped by MAX_LINE_WAIT and reviveWaitS so
+// casters always get to cast well before the victim revives in town). No cast while under RES_MIN_HP_PCT HP or with
 // RES_MAX_ATTACKERS or more monsters on it.
-pub const CASTER_STEP: Duration = Duration::from_secs(12);
+pub const CASTER_STEP: Duration = Duration::from_secs(3);
+pub const MAX_LINE_WAIT: Duration = Duration::from_secs(8);
+const RES_CAST_BUDGET_S: u64 = 12;
+const CASTER_REPORT_TTL: Duration = Duration::from_secs(15);
 pub const RES_MIN_HP_PCT: u32 = 60;
 pub const RES_MAX_ATTACKERS: usize = 2;
 const ATTACK_RECENT: Duration = Duration::from_secs(6);
+
+/// Process-wide peer caster status, keyed by `(party_leader, lowercase_name)`.
+#[derive(Debug, Clone)]
+pub struct CasterReport {
+    pub can_raise: bool,
+    pub handling: Option<u32>,
+    pub skipped: Vec<u32>,
+    updated: Instant,
+}
+
+impl CasterReport {
+    pub fn new(can_raise: bool, handling: Option<u32>, skipped: Vec<u32>) -> Self {
+        Self { can_raise, handling, skipped, updated: Instant::now() }
+    }
+}
+
+static CASTERS: OnceLock<Mutex<HashMap<(u32, String), CasterReport>>> = OnceLock::new();
+
+fn casters_map() -> &'static Mutex<HashMap<(u32, String), CasterReport>> {
+    CASTERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Publish this character's current resurrection capability/state for party peers in the same process.
+pub fn report_caster(leader: u32, name: &str, report: CasterReport) {
+    if leader == 0 || name.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    let mut map = casters_map().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, r| now.saturating_duration_since(r.updated) < CASTER_REPORT_TTL);
+    map.insert((leader, name.to_lowercase()), report);
+}
+
+/// Remove a stopped/left character's caster report from the process-wide registry.
+pub fn forget_caster(name: &str) {
+    if name.is_empty() {
+        return;
+    }
+    let lower = name.to_lowercase();
+    let mut map = casters_map().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|(_, n), _| n != &lower);
+}
+
+fn peer_caster(leader: u32, name: &str) -> Option<CasterReport> {
+    if leader == 0 || name.is_empty() {
+        return None;
+    }
+    let now = Instant::now();
+    let map = casters_map().lock().unwrap_or_else(|e| e.into_inner());
+    map.get(&(leader, name.to_lowercase())).filter(|r| now.saturating_duration_since(r.updated) < CASTER_REPORT_TTL).cloned()
+}
 
 /// The applications to a main since the last join, and the rest after too many.
 #[derive(Default)]
@@ -465,7 +569,7 @@ pub struct CorpseLine {
 
 impl CorpseLine {
     fn look(&mut self, w: &World, now: Instant) {
-        let fallen: Vec<u32> = w.social.members.iter().filter(|m| m.id != 0 && m.name != w.me.name && m.status & 15 == 0).map(|m| m.id).collect();
+        let fallen: Vec<u32> = w.social.members.iter().filter(|m| m.id != 0 && !m.name.eq_ignore_ascii_case(&w.me.name) && m.status & 15 == 0).map(|m| m.id).collect();
         self.down.retain(|(id, _)| fallen.contains(id));
         for id in fallen {
             if !self.down.iter().any(|(d, _)| *d == id) {
@@ -479,11 +583,17 @@ impl CorpseLine {
         !self.down.is_empty()
     }
 
-    /// How many are ahead of us in line for this corpse, while it is their turn; None when it is ours.
-    pub fn ahead(&self, w: &World, member: u32, now: Instant) -> Option<u32> {
-        let rank = caster_rank(w, member);
+    /// How many eligible casters are ahead of us in line for this corpse while it is their turn; None when it is ours.
+    pub fn ahead(&self, w: &World, set: &PartySettings, member: u32, corpse: &Pos, now: Instant) -> Option<u32> {
+        let (rank, active_ahead) = caster_line(w, set, member, corpse);
+        if rank == 0 {
+            return None;
+        }
+        let revive_wait = if set.revive_wait_s == 0 { 20 } else { set.revive_wait_s };
+        let max_wait = Duration::from_secs(revive_wait.saturating_sub(RES_CAST_BUDGET_S)).min(MAX_LINE_WAIT);
+        let wait = if active_ahead { max_wait } else { CASTER_STEP.saturating_mul(rank).min(max_wait) };
         let since = self.down.iter().find(|(id, _)| *id == member).map(|(_, t)| *t).unwrap_or(now);
-        (now < since + CASTER_STEP * rank).then_some(rank)
+        (now < since + wait).then_some(rank)
     }
 }
 
@@ -496,13 +606,46 @@ pub fn under_pressure(w: &World, now: Instant) -> Option<String> {
     (on_us >= RES_MAX_ATTACKERS).then(|| format!("{on_us} attacking"))
 }
 
-/// Our place in line for `fallen`'s corpse: the living members in view (not the fallen one)
-/// with a lower member id than ours. 0: we cast first.
-fn caster_rank(w: &World, fallen: u32) -> u32 {
+/// Our place in line for `fallen`'s corpse: eligible living casters in reach of `corpse` (not the fallen one)
+/// with a lower member id than ours, and whether one ahead is actively handling this corpse.
+fn caster_line(w: &World, set: &PartySettings, fallen: u32, corpse: &Pos) -> (u32, bool) {
     let s = &w.social;
-    let Some(mine) = s.members.iter().find(|m| m.name == w.me.name).map(|m| m.id).or(s.self_id) else { return 0 };
-    let in_view = |name: &str| w.ents.values().any(|e| e.kind == Kind::Player && !e.dead && e.name.as_deref() == Some(name));
-    s.members.iter().filter(|m| m.id != 0 && m.id != fallen && m.id < mine && m.name != w.me.name && m.status & 15 != 0 && in_view(&m.name)).count() as u32
+    let Some(mine) = s.members.iter().find(|m| m.name.eq_ignore_ascii_case(&w.me.name)).map(|m| m.id).or(s.self_id) else {
+        return (0, false);
+    };
+    let mut rank = 0u32;
+    let mut active_ahead = false;
+    for m in &s.members {
+        if m.id == 0 || m.id == fallen || m.id >= mine || m.name.eq_ignore_ascii_case(&w.me.name) {
+            continue;
+        }
+        if m.status & 15 < 6 {
+            continue;
+        }
+        let in_reach = w.ents.values().any(|e| {
+            e.kind == Kind::Player
+                && !e.dead
+                && e.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&m.name))
+                && e.pos.dist(corpse).is_some_and(|d| d <= set.res_radius)
+        });
+        if !in_reach {
+            continue;
+        }
+        match peer_caster(s.leader, &m.name) {
+            Some(rep) => {
+                if rep.skipped.contains(&fallen) {
+                    continue;
+                } else if rep.handling == Some(fallen) {
+                    rank += 1;
+                    active_ahead = true;
+                } else if rep.can_raise {
+                    rank += 1;
+                }
+            }
+            None => rank += 1,
+        }
+    }
+    (rank, active_ahead)
 }
 
 /// A carry group's party must share experience (groups.rs): the message when this character leads one
@@ -567,12 +710,25 @@ impl Party {
     /// A living party member in view: the dead character waits reviveWaitS for a resurrection.
     pub fn helper_near(w: &World) -> bool {
         w.social.members.iter().any(|m| {
-            m.name != w.me.name && m.status & 15 != 0 && w.ents.values().any(|e| e.kind == Kind::Player && e.name.as_deref() == Some(m.name.as_str()) && !e.dead)
+            !m.name.eq_ignore_ascii_case(&w.me.name)
+                && m.status & 15 != 0
+                && w.ents.values().any(|e| e.kind == Kind::Player && e.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&m.name)) && !e.dead)
         })
+    }
+
+    /// Member id we are currently walking out to raise or actively casting on (within post-cast grace).
+    pub fn active_raise_target(&self, now: Instant) -> Option<u32> {
+        self.rescuer.active_target(now)
+    }
+
+    /// Member ids we already offered a raise or rested after a failed walk.
+    pub fn skipped_raise_targets(&self, now: Instant) -> Vec<u32> {
+        self.rescuer.skipped_targets(now)
     }
 
     /// One command or none; `message` says where the party stands.
     pub fn tick(&mut self, w: &World, refs: &RefView, set: &PartySettings, now: Instant) -> Option<Frame> {
+        self.line.look(w, now);
         if let Some(f) = self.accept_resurrection(w, set, now) {
             return Some(f);
         }
@@ -597,6 +753,11 @@ impl Party {
     /// The character has other orders: no rescue.
     pub fn cancel(&mut self) {
         self.rescuer.drop_it();
+    }
+
+    /// Clear an active raise cast hold (for example, after a server cast refusal).
+    pub fn cancel_raise_hold(&mut self) {
+        self.rescuer.cancel_cast_hold();
     }
 
     /// Raise fallen members (raise.rs).

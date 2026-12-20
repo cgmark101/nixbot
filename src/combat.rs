@@ -152,6 +152,11 @@ impl CombatState {
         self.not_ready.remove(&skill);
         self.silent.remove(&skill);
     }
+
+    /// Mark a cast refusal at `at` as handled outside `CombatState` (e.g. a refused raise).
+    pub(crate) fn consume_refusal(&mut self, at: Instant) {
+        self.refusal_used = Some(at);
+    }
 }
 
 fn hold_for(fails: u32) -> Duration {
