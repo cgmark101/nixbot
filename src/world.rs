@@ -1596,6 +1596,15 @@ fn spawn_row_buffs(p: &[u8], single: bool, refs: &RefView) -> Result<Option<(u32
     let mask = r.u8()?;
     let mut name = if mask & 1 != 0 { Some(r.str()?) } else { None };
     let attack_flags = if mask & 2 != 0 { r.u32()? } else if kind == Kind::Monster { 0x10 } else { 0 };
+    // Release protocol 33 (opensro character-spawn.ts / simulation/monster.go):
+    // scaled solo Survival Arena monster spawns set mask bit 2 and append [u8 level][u32 max_hp].
+    if kind == Kind::Monster && mask & 4 != 0 {
+        let level = r.u8()?;
+        let max_hp = r.u32()?;
+        if level == 0 || max_hp == 0 {
+            bail!("invalid arena monster stats");
+        }
+    }
     if kind == Kind::Npc && tid & 0x7FC == 0x244 {
         r.u32()?;
         r.skip_str()?;
